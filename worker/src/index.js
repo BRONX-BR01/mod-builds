@@ -16,6 +16,9 @@
 // from GitHub, and comes here only for a mod the index doesn't have:
 //
 //   POST /v2/mod?build=B&abi=A the mod's .hmod in the body: {"job", "repo", "tag"}, or {"error"}
+//   POST /v2/mods?build=B&abi=A the mods with mixins a game has on, built together as Sunrise's desktop
+//                               builds them (one library): each package after its length (4 bytes,
+//                               big-endian); the same answer
 //   GET  /v2/mod/B/J           where job J stands, when its answer is long in coming
 //
 // J is the .hmod's SHA-256 (32 digits) and the ABI, `<sha>.<abi>`; its answer is J.json or
@@ -97,6 +100,7 @@ export default {
         if (parts.length === 4 && parts[3] === "lib") return await library(parts[2], request);
       }
       if (request.method === "POST" && url.pathname === "/v2/mod") return await modBuild(request, url, env, ctx);
+      if (request.method === "POST" && url.pathname === "/v2/mods") return await modSetBuild(request, url, env, ctx);
       if (
         request.method === "GET" &&
         parts.length === 4 &&
@@ -216,6 +220,65 @@ async function modBuild(request, url, env, ctx) {
     inputs: { build, abi, job, ask, key },
   });
   return answer(200, told);
+}
+
+/**
+ * Compile v2's set job: the mods with mixins a game has on, built together (mod.yml with `set`), as
+ * Sunrise's desktop builds them: rows of several mods on one game function go into one copy of it, and
+ * two mods built apart each brought their own copy, which the game refused (2026-11-28). The body is
+ * each package after its length; the job is the set's, so the same mods on the same build are built once.
+ */
+async function modSetBuild(request, url, env, ctx) {
+  const build = url.searchParams.get("build") ?? "";
+  const abi = url.searchParams.get("abi") ?? "";
+  if (!BUILD.test(build) || !ABIS.includes(abi)) return answer(400, { error: NO_SUCH_BUILD });
+  const body = await bodyOf(request);
+  if (!body) return answer(413, { error: "That is too big to compile." });
+  const job = await modSetJobOf(body, abi);
+  if (!job) return answer(400, { error: "That is not a set of mods: two packages or more, each once." });
+  const known = (await builds()).find((b) => b.build === build);
+  if (!known?.abis?.[abi]) return answer(400, { error: NO_SUCH_BUILD });
+  const tag = modsTag(build);
+  const told = { job, repo: REPO, tag };
+  if (await there(tag, `${job}.json`)) return answer(200, told);
+  const failure = await jsonIn(tag, `${job}.failed.json`);
+  if (failure?.settled) return answer(200, told);
+  const ask = await askOf(build, job);
+  if (await there(REQUESTS, `${ask}.bin`)) return answer(200, told);
+
+  const limited = await limit(request, ctx);
+  if (limited) return limited;
+
+  const { sealed, key } = await seal(body);
+  // Two games asking at once: the second upload finds the first's, and builds nothing.
+  if (!(await upload(env, ctx, REQUESTS, `${ask}.bin`, sealed))) return answer(200, told);
+  await github(env, "POST", `/actions/workflows/${MOD_WORKFLOW}/dispatches`, {
+    ref: "main",
+    inputs: { build, abi, job, ask, key, set: "1" },
+  });
+  return answer(200, told);
+}
+
+/**
+ * The set job of `body` (each package after its length, 4 bytes big-endian) for `abi`: its source is the
+ * SHA-256 of the packages' SHA-256s, sorted and joined by newlines (mod-builds' mod_lib.py set_source, the
+ * game's the same), and the job is that source's as a package's is. Null for a body that is not two
+ * packages or more, each once.
+ */
+export async function modSetJobOf(body, abi) {
+  const bytes = new Uint8Array(body);
+  const digests = [];
+  let at = 0;
+  while (at < bytes.length) {
+    if (at + 4 > bytes.length) return null;
+    const size = ((bytes[at] << 24) | (bytes[at + 1] << 16) | (bytes[at + 2] << 8) | bytes[at + 3]) >>> 0;
+    if (size === 0 || at + 4 + size > bytes.length) return null;
+    digests.push(hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.subarray(at + 4, at + 4 + size)))));
+    at += 4 + size;
+  }
+  if (digests.length < 2 || new Set(digests).size !== digests.length) return null;
+  const listed = new TextEncoder().encode([...digests].sort().join("\n"));
+  return `${hex(new Uint8Array(await crypto.subtle.digest("SHA-256", listed))).slice(0, 32)}.${abi}`;
 }
 
 /**

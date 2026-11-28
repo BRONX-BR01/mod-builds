@@ -2,7 +2,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createDecipheriv, createHash, generateKeyPairSync, verify } from "node:crypto";
-import worker, { jobOf, seal, repoOf, modJobOf, askOf, modsTag, PER_ADDRESS, MAX_BODY } from "../src/index.js";
+import worker, { jobOf, seal, repoOf, modJobOf, modSetJobOf, askOf, modsTag, PER_ADDRESS, MAX_BODY } from "../src/index.js";
 
 const REPO = "starling-client/mod-builds";
 const COMMIT = "ac874422ed8f892505ff73d67ae486ecfee7a516";
@@ -596,4 +596,18 @@ test("the v1 answer names the repository the game waits in, a fork's too", async
   github.repo = "sayo/mod-builds";
   const told = await (await call("POST", "/v1/build?version=0.8.0", { body: mods, as: fork })).json();
   assert.deepEqual(told, { job: await jobOf("0.8.0", COMMIT, mods), repo: "sayo/mod-builds" });
+});
+
+test("a set job is the SHA-256 of its packages' SHA-256s, sorted, whatever their order", async () => {
+  const frame = (...packages) =>
+    Buffer.concat(packages.flatMap((p) => [Buffer.from([p.length >>> 24, (p.length >>> 16) & 255, (p.length >>> 8) & 255, p.length & 255]), p]));
+  const a = Buffer.from("first package"), b = Buffer.from("second package");
+  const sha = (x) => createHash("sha256").update(x).digest("hex");
+  const want = sha([sha(a), sha(b)].sort().join("\n")).slice(0, 32);
+  assert.equal(await modSetJobOf(frame(a, b), "arm64-v8a"), `${want}.arm64-v8a`);
+  assert.equal(await modSetJobOf(frame(b, a), "arm64-v8a"), `${want}.arm64-v8a`);
+  // One package is a mod's own job, the same package twice no set, and a cut body nothing.
+  assert.equal(await modSetJobOf(frame(a), "arm64-v8a"), null);
+  assert.equal(await modSetJobOf(frame(a, a), "arm64-v8a"), null);
+  assert.equal(await modSetJobOf(frame(a, b).subarray(0, 10), "arm64-v8a"), null);
 });

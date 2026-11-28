@@ -25,6 +25,9 @@ on:
       key:
         description: What opens it; never written in this file, so never in the log
         required: true
+      set:
+        description: '"1" when the sealed request is several packages built together (the mods with mixins a game has on)'
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -36,6 +39,7 @@ jobs:
       ABI: ${{ inputs.abi }}
       JOB: ${{ inputs.job }}
       ASK: ${{ inputs.ask }}
+      SET: ${{ inputs.set }}
       GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4

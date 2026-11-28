@@ -24,6 +24,7 @@ has (the build has no network). Any other is told to use the whole-game Compile,
 The registry's other mods come here too (store.py `plan`), only to be told apart: one with a `mod.wasm` is answered
 "doesn't run on Starling", which the game's catalogs read to leave it out; one of content alone is no native mod.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -322,39 +323,77 @@ def dependency_tables(cargo):
             yield target.get("dependencies") or {}
 
 
+# The library of the mods with mixins built together (the game's tools/android_native_sdk.py `stage_mixins`): what
+# its record names in `mod`, beside the mods it holds (`mods`).
+MIXINS = "mixins"
+
+
+def set_source(digests):
+    """A set job's source: the SHA-256 of its packages' SHA-256s, sorted and joined by newlines. The game and the
+    Compile service (worker/ `modSetJobOf`) say it the same way; its job is `job_of` it, as a package's is."""
+    return hashlib.sha256("\n".join(sorted(digests)).encode("ascii")).hexdigest()
+
+
 def build_one(row, mods, source, result, build, profile):
-    """One job's answer into `result`, built with the base's checkout `source`."""
+    """One job's answer into `result`, built with the base's checkout `source`: one package, or (`set`) the packages
+    of the mods with mixins a game has on, built together as Sunrise's desktop builds them, into one library."""
     job, abi, digest = row["job"], row["abi"], row["sha256"]
+    digests = row.get("set") or [digest]
+    together = "set" in row
     # The catalog's id and version until the package's manifest says them: a package refused before its manifest is
     # read is still an answer about that mod, which the index keeps (store.py about_of) and the plan asks no more.
-    status = {"build": build, "source": digest, "abi": abi, "id": row.get("id"), "version": row.get("version")}
+    status = {"build": build, "source": digest, "abi": abi, "id": MIXINS if together else row.get("id"),
+              "version": row.get("version")}
     work = result / "work" / job
     shutil.rmtree(work, ignore_errors=True)
-    folder, out = work / "mod", work / "out"
-    folder.mkdir(parents=True)
+    out = work / "out"
+    work.mkdir(parents=True)
     try:
-        hmod = mods / f"{digest}.hmod"
-        if store.job_of(store.sha256_of(hmod), abi) != job:
+        if together and (len(digests) < 2 or len(set(digests)) != len(digests)
+                         or not all(store.SHA256.fullmatch(str(d)) for d in digests)
+                         or set_source(digests) != digest):
+            raise Refused("set is not the one that was asked for")
+        if store.job_of(digest, abi) != job:
             raise Refused("is not the file that was asked for")
-        try:
-            unpack(hmod, folder)
-        except zipfile.BadZipFile:
-            raise Refused("is not a .hmod")
-        mod, version, manifest = mod_of(folder)
-        status.update(id=mod, version=version)
-        # The port it is built with (scripts/ports), so a new port asks for the build again (store.py).
-        if (port := store.port_digest(mod)):
-            status["port"] = port
-        cargo = native_of(folder, manifest)
-        check(manifest, cargo, folder, lock_crates(source),
-              (source / "functions.json").is_file() and (source / ".unstaged").is_dir())
-        if not sunrise_game(source) and not (folder / "horizon-mod.toml").is_file():
-            raise Refused("is made for a newer Starling")
-        package = adopted(hmod, folder, work / f"{mod}.smod", mod, has_layer(source)) if sunrise_game(source) else hmod
-        if package != hmod:
-            cargo = tomllib.loads(RENAMED.sub("sunrise", (folder / "Cargo.toml").read_text()))
-        command = [sys.executable, str(source / "tools" / "android_native_sdk.py"), "mods", str(out), str(package),
-                   "--profile", profile, "--abi", abi]
+        packages, members, versions = [], [], {}
+        for index, one in enumerate(digests):
+            hmod = mods / f"{one}.hmod"
+            if store.sha256_of(hmod) != one:
+                raise Refused("is not the file that was asked for")
+            folder = work / f"mod-{index}"
+            folder.mkdir()
+            try:
+                unpack(hmod, folder)
+            except zipfile.BadZipFile:
+                raise Refused("is not a .hmod")
+            mod, version, manifest = mod_of(folder)
+            if mod in versions:
+                raise Refused(f"set holds {mod} twice")
+            members.append(mod)
+            versions[mod] = version
+            if not together:
+                status.update(id=mod, version=version)
+                # The port it is built with (scripts/ports), so a new port asks for the build again (store.py).
+                if (port := store.port_digest(mod)):
+                    status["port"] = port
+            cargo = native_of(folder, manifest)
+            try:
+                check(manifest, cargo, folder, lock_crates(source),
+                      (source / "functions.json").is_file() and (source / ".unstaged").is_dir())
+                if not sunrise_game(source) and not (folder / "horizon-mod.toml").is_file():
+                    raise Refused("is made for a newer Starling")
+            except Refused as e:
+                # Which mod of a set: the game says it to the player.
+                raise Refused(f"{mod} {e}" if together else str(e)) from None
+            package = adopted(hmod, folder, work / f"{mod}.smod", mod, has_layer(source)) \
+                if sunrise_game(source) else hmod
+            packages.append(package)
+        if together:
+            status["mods"] = members
+            status["versions"] = versions
+        mod = MIXINS if together else members[0]
+        command = [sys.executable, str(source / "tools" / "android_native_sdk.py"), "mods", str(out),
+                   *(str(package) for package in packages), "--profile", profile, "--abi", abi]
         env = {**os.environ, "RUSTFLAGS": "-C prefer-dynamic", "HORIZON_GAME_BUILD_ID": build,
                "SUNRISE_GAME_BUILD_ID": build}
         if (source / "functions.json").is_file() and (source / ".unstaged").is_dir():
@@ -378,7 +417,10 @@ def build_one(row, mods, source, result, build, profile):
                                       "settled": bool(OWN_ERROR.search(said_by))})
         # Only the mod compiles beside the base. A crate of the game's that compiled again (a feature the mod's
         # dependencies turned on, say) is one the APK doesn't have, and the library would not open on a phone.
-        again = sorted(set(COMPILED.findall(done.stdout + "\n" + done.stderr)) - {f"hmod-{mod}", f"smod-{mod}"})
+        own = {f"{kind}-{m}{suffix}" for m in [*members, mod] for kind in ("hmod", "smod") for suffix in ("", "-library")}
+        own |= {name for name in set(COMPILED.findall(done.stdout + "\n" + done.stderr))
+                if name.startswith(f"smod-{mod}-patched-")}
+        again = sorted(set(COMPILED.findall(done.stdout + "\n" + done.stderr)) - own)
         if again:
             # Said, not refused: a build asked for by a phone (mod.yml) compiles android-activity, cpal, horizon-android
             # and horizon-client again every time, and its library opens on the phone all the same. Refusing it made
@@ -396,6 +438,12 @@ def build_one(row, mods, source, result, build, profile):
         # panic strategy: five words before its sync of 27/11 (`<build> <mod> <version> <rustc> unwind`), seven
         # since (`<build> <mod> <version> <rustc> <source> <dependencies> unwind`, Sunrise's LibraryIdentity).
         fits = len(words) == 4 or (len(words) in (5, 7) and words[-1] == "unwind")
+        if together:
+            # The set's version is what the build made of its members (`set-<digest>`).
+            version = words[2] if len(words) > 2 else ""
+            status["version"] = version
+            if sorted(made.get("mods") or []) != sorted(members):
+                raise ValueError(f"the library holds {made.get('mods')}, not {members}")
         if not fits or words[:3] != [build, mod, version]:
             raise ValueError(f"the library's identity {identity!r} is not {build[:12]} {mod} {version}")
         library = result / f"{job}.so"
