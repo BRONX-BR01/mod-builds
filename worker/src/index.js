@@ -48,8 +48,9 @@ const STORE = "store";
 
 // What the game sends at most (its LARGEST_REQUEST).
 export const MAX_BODY = 32 << 20;
-// Builds a day from one address, and from everyone through one Cloudflare location.
-export const PER_ADDRESS = 32;
+// Builds a day from one address, and from everyone through one Cloudflare location. 32 from one address
+// stopped a player testing four builds of nine mods in a day (2026-11-28); PER_DAY guards GitHub.
+export const PER_ADDRESS = 100;
 export const PER_DAY = 1500;
 const DAY = 24 * 3600;
 // How long a build may take before the game is told it is lost (its own wait is 90 minutes).
