@@ -119,3 +119,37 @@ fi
 # Cargo's home goes with the base: the sandbox has no network to fetch crates.
 mv "$HOME/.cargo" "$root/cargo"
 du -sh "$root/source/target" "$root/cargo" "$HOME/android" "$HOME/.rustup"
+
+# Every Compile restores this cache before anything else, its longest wait (some 40 s for 2.6 GB): what a
+# mod's build never reads leaves it. A mod builds with the NDK alone (cargo-ndk), for this ABI only, and
+# runs the patch tool's program (mod_lib.py SUNRISE_ANDROID_PATCH), not its build; Cargo reads the crates'
+# unpacked sources, not their archives.
+ndk=$HOME/android/ndk/$NDK
+llvm=$ndk/toolchains/llvm/prebuilt/linux-x86_64
+case "$triple" in
+  armv7-*) sysroot_arch=arm-linux-androideabi; rt_arch=arm ;;
+  *) sysroot_arch=$triple; rt_arch=${triple%%-*} ;;
+esac
+rm -rf "$HOME/android/build-tools" "$HOME/android/platforms" \
+  "$ndk/simpleperf" "$ndk/shader-tools" "$ndk/prebuilt" "$ndk/python-packages" \
+  "$root/cargo/registry/cache"
+for lib in "$llvm"/sysroot/usr/lib/*-linux-android*; do
+  [ "$(basename "$lib")" = "$sysroot_arch" ] || rm -rf "$lib"
+done
+# The other ABIs' compiler runtimes (libclang_rt.*-<arch>-android.*); the folders stay, small.
+for runtime in "$llvm"/lib/clang/*/lib/linux/*; do
+  [ -f "$runtime" ] || continue
+  case "$(basename "$runtime")" in
+    *"-$rt_arch-android"*) ;;
+    *-android*) rm -f "$runtime" ;;
+  esac
+done
+tool=$root/source/target/host-tools/release/sunrise-android-patch
+if [ -x "$tool" ]; then
+  mv "$tool" "$root/patch-tool"
+  rm -rf "$root/source/target/host-tools"
+  mkdir -p "$(dirname "$tool")"
+  mv "$root/patch-tool" "$tool"
+fi
+echo "Pruned for the cache:"
+du -sh "$root/source/target" "$root/cargo" "$HOME/android" "$HOME/.rustup"
