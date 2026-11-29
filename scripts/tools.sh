@@ -20,6 +20,12 @@ ls "$HOME/android/ndk/28.2.13676358/toolchains" "$HOME/android/build-tools/35.0.
 
 rev=$(sed -n 's/^MIXINS_REV=//p' "$root/source/packaging/android/native_build.sh")
 git_url=$(sed -n 's/^MIXINS_GIT=//p' "$root/source/packaging/android/native_build.sh")
+# horizon-rust's repositories are gone for now (GitHub flagged the organization, 28/11), and with them
+# the commit 0.8.0 pins: arismoko's fork has the same commits.
+if ! GIT_TERMINAL_PROMPT=0 git ls-remote "$git_url" >/dev/null 2>&1; then
+  echo "$git_url doesn't answer: horizon-mixins from arismoko's fork"
+  git_url=https://github.com/arismoko/horizon-mixins
+fi
 cargo install --locked --git "$git_url" --rev "$rev" --root "$root/base/mixins-${rev:0:12}" horizon-mixins-cli
 
 cargo fetch --locked --manifest-path "$root/source/Cargo.toml"
