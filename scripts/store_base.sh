@@ -122,8 +122,8 @@ du -sh "$root/source/target" "$root/cargo" "$HOME/android" "$HOME/.rustup"
 
 # Every Compile restores this cache before anything else, its longest wait (some 40 s for 2.6 GB): what a
 # mod's build never reads leaves it. A mod builds with the NDK alone (cargo-ndk), for this ABI only, and
-# runs the patch tool's program (mod_lib.py SUNRISE_ANDROID_PATCH), not its build; Cargo reads the crates'
-# unpacked sources, not their archives.
+# runs the patch tool's program (mod_lib.py SUNRISE_ANDROID_PATCH), not its build. Cargo's crate archives
+# (registry/cache) stay: without them the offline sandbox tries to download every crate again.
 ndk=$HOME/android/ndk/$NDK
 llvm=$ndk/toolchains/llvm/prebuilt/linux-x86_64
 case "$triple" in
@@ -131,8 +131,7 @@ case "$triple" in
   *) sysroot_arch=$triple; rt_arch=${triple%%-*} ;;
 esac
 rm -rf "$HOME/android/build-tools" "$HOME/android/platforms" \
-  "$ndk/simpleperf" "$ndk/shader-tools" "$ndk/prebuilt" "$ndk/python-packages" \
-  "$root/cargo/registry/cache"
+  "$ndk/simpleperf" "$ndk/shader-tools" "$ndk/prebuilt" "$ndk/python-packages"
 for lib in "$llvm"/sysroot/usr/lib/*-linux-android*; do
   [ "$(basename "$lib")" = "$sysroot_arch" ] || rm -rf "$lib"
 done
