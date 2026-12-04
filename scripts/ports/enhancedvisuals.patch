@@ -652,10 +652,10 @@ index 0000000..7ab0f9c
 +}
 diff --git a/enhancedvisuals/src/starling_sync2_attachments.rs b/src/starling_sync2_attachments.rs
 new file mode 100644
-index 0000000..15d8d61
+index 0000000..995cbdb
 --- /dev/null
 +++ b/src/starling_sync2_attachments.rs
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,140 @@
 +//! Horizon's `static X: AttachmentType<T> = AttachmentType { .. }` attachments, which Sunrise
 +//! types through the `AttachmentKey<T>` its registration returns (debt-3r-typed-attachments): the
 +//! static stays the mod's description of the attachment, `register_attachment` registers it from
@@ -678,6 +678,49 @@ index 0000000..15d8d61
 +/// The keys registered, by `namespace:name`.
 +static KEYS: Mutex<Vec<(String, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
 +
++/// The codec of each synced attachment, by its value type, for `sync_encode` and `sync_decode`: Sunrise's sync
++/// codec takes the initial-sync flag the statics' codecs don't, and a function pointer can't carry which static
++/// it serves.
++static SYNCED: Mutex<Vec<(std::any::TypeId, &'static str, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
++
++/// Keeps `codec` as the sync codec of `id`'s value type; another attachment syncing that type is refused.
++fn synced<T: Send + Sync + 'static>(id: &'static str, codec: mod_api::AttachmentCodec<T>) -> Result<(), String> {
++    let mut synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    let kind = std::any::TypeId::of::<T>();
++    if let Some((_, other, _)) = synced.iter().find(|(t, other, _)| *t == kind && *other != id) {
++        return Err(format!("{id}: {other} already syncs this value type"));
++    }
++    synced.retain(|(t, _, _)| *t != kind);
++    synced.push((kind, id, Box::new(codec)));
++    Ok(())
++}
++
++fn synced_codec<T: 'static>() -> Result<mod_api::AttachmentCodec<T>, mod_api::AttachmentError> {
++    let synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    synced
++        .iter()
++        .find(|(t, _, _)| *t == std::any::TypeId::of::<T>())
++        .and_then(|(_, _, codec)| codec.downcast_ref::<mod_api::AttachmentCodec<T>>())
++        .copied()
++        .ok_or(mod_api::AttachmentError::TypeMismatch)
++}
++
++/// A synced value as its static's codec saves it, initial snapshot or update alike (as before).
++fn sync_encode<T: 'static>(
++    value: &T,
++    context: &mod_api::CodecContext,
++    _initial: bool,
++) -> Result<Option<mod_api::Compound>, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.encode)(value, context)
++}
++
++fn sync_decode<T: 'static>(
++    synced: &mod_api::Compound,
++    context: &mod_api::CodecContext,
++) -> Result<T, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.decode)(synced, context)
++}
++
 +/// Registers `attachment` as its static describes it (the codec saves it, and syncs it when the
 +/// static says so; copied on death when it says so), keeping the key for its reads and writes.
 +pub(crate) fn register_attachment<T: Send + Sync + 'static>(
@@ -689,7 +732,8 @@ index 0000000..15d8d61
 +    if let Some(codec) = attachment.codec {
 +        descriptor = descriptor.serialize(codec);
 +        if attachment.sync {
-+            descriptor = descriptor.sync(codec);
++            synced(id, codec)?;
++            descriptor = descriptor.sync(mod_api::AttachmentSyncCodec::new(sync_encode::<T>, sync_decode::<T>));
 +        }
 +        if attachment.copy_on_death {
 +            descriptor = descriptor.copy_on_death();

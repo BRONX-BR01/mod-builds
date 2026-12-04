@@ -1,5 +1,5 @@
 diff --git a/src/lib.rs b/src/lib.rs
-index 2d25f80..936e95a 100644
+index 2d25f80..fbaeb0b 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -16,18 +16,24 @@
@@ -31,7 +31,19 @@ index 2d25f80..936e95a 100644
      UseWithoutItemEvent,
  };
  use runtime::{
-@@ -147,7 +153,7 @@ fn chunks_in_radius(center: [i32; 3], radius: i32) -> Vec<[i32; 2]> {
+@@ -84,10 +90,7 @@ static AURA: AttachmentType<ChunkAura> = AttachmentType {
+     namespace: "naturesaura",
+     name: "aura",
+     default: ChunkAura::new,
+-    codec: Some(AttachmentCodec {
+-        encode: encode_aura,
+-        decode: decode_aura,
+-    }),
++    codec: Some(AttachmentCodec { encode: |value, _| encode_aura(value).map(Some), decode: |saved, _| decode_aura(saved) }),
+     copy_on_death: false,
+     sync: false,
+ };
+@@ -147,7 +150,7 @@ fn chunks_in_radius(center: [i32; 3], radius: i32) -> Vec<[i32; 2]> {
  /// The store of one chunk, if it has one. A chunk nobody has written holds no spots, which
  /// is different from an empty store only in that reading it must not create a save entry.
  fn store_of(host: &mut dyn ServerHost, chunk: [i32; 2]) -> Option<ChunkAura> {
@@ -40,7 +52,7 @@ index 2d25f80..936e95a 100644
          .ok()
          .flatten()
  }
-@@ -215,11 +221,11 @@ fn lowest_spot(host: &mut dyn ServerHost, center: [i32; 3], radius: i32) -> Opti
+@@ -215,11 +218,11 @@ fn lowest_spot(host: &mut dyn ServerHost, center: [i32; 3], radius: i32) -> Opti
  fn drain_at(host: &mut dyn ServerHost, pos: [i32; 3], amount: i32) -> i32 {
      let chunk = [pos[0] >> 4, pos[2] >> 4];
      let mut store = AURA
@@ -54,7 +66,7 @@ index 2d25f80..936e95a 100644
      }
      drained
  }
-@@ -228,11 +234,11 @@ fn drain_at(host: &mut dyn ServerHost, pos: [i32; 3], amount: i32) -> i32 {
+@@ -228,11 +231,11 @@ fn drain_at(host: &mut dyn ServerHost, pos: [i32; 3], amount: i32) -> i32 {
  fn store_at(host: &mut dyn ServerHost, pos: [i32; 3], amount: i32) -> i32 {
      let chunk = [pos[0] >> 4, pos[2] >> 4];
      let mut store = AURA
@@ -68,7 +80,7 @@ index 2d25f80..936e95a 100644
      }
      stored
  }
-@@ -287,19 +293,17 @@ impl BlockEntityPart for BloomPart {
+@@ -287,19 +290,17 @@ impl BlockEntityPart for BloomPart {
          Some(nbt)
      }
  
@@ -95,7 +107,7 @@ index 2d25f80..936e95a 100644
      }
  }
  
-@@ -325,17 +329,15 @@ impl BlockEntityPart for AltarEntityPart {
+@@ -325,17 +326,15 @@ impl BlockEntityPart for AltarEntityPart {
          Some(nbt)
      }
  
@@ -119,7 +131,7 @@ index 2d25f80..936e95a 100644
      }
  }
  
-@@ -347,17 +349,23 @@ struct AltarClickPart;
+@@ -347,17 +346,23 @@ struct AltarClickPart;
  impl BlockPart for AltarClickPart {
      fn use_item_on(
          &self,
@@ -145,7 +157,7 @@ index 2d25f80..936e95a 100644
          altar_click(host, event.click, None)
      }
  }
-@@ -368,7 +376,7 @@ fn altar_tick(
+@@ -368,7 +373,7 @@ fn altar_tick(
      host: &mut dyn ServerHost,
      level: LevelRef,
      pos: [i32; 3],
@@ -154,7 +166,7 @@ index 2d25f80..936e95a 100644
  ) {
      if entity.items.len() < SLOT_COUNT {
          entity.items.resize(SLOT_COUNT, None);
-@@ -408,7 +416,7 @@ fn altar_tick(
+@@ -408,7 +413,7 @@ fn altar_tick(
          }
          let slot = entity.items[ALTAR_SLOT as usize]
              .as_ref()
@@ -163,7 +175,7 @@ index 2d25f80..936e95a 100644
          if let Some(recipe) = altar.step(slot.as_deref())
              && let Some(index) = altar_recipe(recipe.input)
              && let Some(stack) =
-@@ -471,7 +479,7 @@ fn altar_click(
+@@ -471,7 +476,7 @@ fn altar_click(
      };
      if let Some(stack) = held
          && stack.count() > 0
@@ -172,7 +184,7 @@ index 2d25f80..936e95a 100644
          && altar_slot(host, level, pos).is_none()
      {
          let one = ItemStack::of(stack.item());
-@@ -497,7 +505,7 @@ fn altar_click(
+@@ -497,7 +502,7 @@ fn altar_click(
          // 0.1.0's unconditional cancel did.
          return Some(InteractionResult::Success);
      };
@@ -181,7 +193,7 @@ index 2d25f80..936e95a 100644
          return Some(InteractionResult::Success);
      }
      let resource = ItemResource::of(&stack);
-@@ -508,7 +516,7 @@ fn altar_click(
+@@ -508,7 +513,7 @@ fn altar_click(
      // output is never destroyed. The review finding: the old order cleared the
      // slot and then ignored how much the hand took.
      let _ = host.transaction(|host, tx| {
@@ -190,7 +202,7 @@ index 2d25f80..936e95a 100644
          if !transfer_is_complete(count, inserted) {
              return Err(());
          }
-@@ -533,6 +541,9 @@ impl Hooks for Mod {
+@@ -533,6 +538,9 @@ impl Hooks for Mod {
      /// Declare the two block entity types (each held by its own block), their Parts, the
      /// altar's one item slot, the click Part and the recipe outputs.
      fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
@@ -200,7 +212,7 @@ index 2d25f80..936e95a 100644
          assert_eq!(
              ALTAR_RECIPES.len(),
              RECIPE_COUNT,
-@@ -555,6 +566,7 @@ impl Hooks for Mod {
+@@ -555,6 +563,7 @@ impl Hooks for Mod {
          r.block_container(
              &altar,
              ModContainer {
@@ -208,7 +220,7 @@ index 2d25f80..936e95a 100644
                  slots: SLOT_COUNT,
                  faces: array::from_fn(|_| vec![ALTAR_SLOT as usize]),
                  inputs: vec![ALTAR_SLOT as usize],
-@@ -570,163 +582,24 @@ impl Hooks for Mod {
+@@ -570,163 +579,24 @@ impl Hooks for Mod {
      fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
          event.commands.push(Command::new(
              "naturesaura aura <pos:block_pos> [radius:integer]",
@@ -378,7 +390,7 @@ index 2d25f80..936e95a 100644
      }
  }
  
-@@ -795,7 +668,7 @@ fn altar_readout(
+@@ -795,7 +665,7 @@ fn altar_readout(
          _ => "none".to_owned(),
      };
      let slot = match altar_slot(host, level, pos) {
@@ -387,7 +399,7 @@ index 2d25f80..936e95a 100644
          None => "empty".to_owned(),
      };
      let complete = read_int(&nbt, KEY_COMPLETE) == 1;
-@@ -886,7 +759,7 @@ fn is_block(host: &dyn Host, level: LevelRef, pos: [i32; 3], key: &OnceLock<Bloc
+@@ -886,7 +756,7 @@ fn is_block(host: &dyn Host, level: LevelRef, pos: [i32; 3], key: &OnceLock<Bloc
  }
  
  fn block_id(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<String> {
@@ -396,7 +408,7 @@ index 2d25f80..936e95a 100644
  }
  
  /// Merge `data` into the block entity at `pos` (`BlockDataAccessor.setData`: load,
-@@ -897,7 +770,7 @@ fn merge_data(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: C
+@@ -897,7 +767,7 @@ fn merge_data(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], data: C
  }
  
  fn feedback(host: &mut dyn ServerHost, line: impl Into<String>) {
@@ -405,7 +417,7 @@ index 2d25f80..936e95a 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -926,3 +799,153 @@ fn read_int(nbt: &Compound, key: &str) -> i32 {
+@@ -926,3 +796,153 @@ fn read_int(nbt: &Compound, key: &str) -> i32 {
  fn write_int(nbt: &mut Compound, key: &str, value: i32) {
      nbt.insert(key.into(), Tag::Int(value));
  }
@@ -1051,10 +1063,10 @@ index 0000000..7ab0f9c
 +}
 diff --git a/naturesaura/src/starling_sync2_attachments.rs b/src/starling_sync2_attachments.rs
 new file mode 100644
-index 0000000..15d8d61
+index 0000000..995cbdb
 --- /dev/null
 +++ b/src/starling_sync2_attachments.rs
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,140 @@
 +//! Horizon's `static X: AttachmentType<T> = AttachmentType { .. }` attachments, which Sunrise
 +//! types through the `AttachmentKey<T>` its registration returns (debt-3r-typed-attachments): the
 +//! static stays the mod's description of the attachment, `register_attachment` registers it from
@@ -1077,6 +1089,49 @@ index 0000000..15d8d61
 +/// The keys registered, by `namespace:name`.
 +static KEYS: Mutex<Vec<(String, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
 +
++/// The codec of each synced attachment, by its value type, for `sync_encode` and `sync_decode`: Sunrise's sync
++/// codec takes the initial-sync flag the statics' codecs don't, and a function pointer can't carry which static
++/// it serves.
++static SYNCED: Mutex<Vec<(std::any::TypeId, &'static str, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
++
++/// Keeps `codec` as the sync codec of `id`'s value type; another attachment syncing that type is refused.
++fn synced<T: Send + Sync + 'static>(id: &'static str, codec: mod_api::AttachmentCodec<T>) -> Result<(), String> {
++    let mut synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    let kind = std::any::TypeId::of::<T>();
++    if let Some((_, other, _)) = synced.iter().find(|(t, other, _)| *t == kind && *other != id) {
++        return Err(format!("{id}: {other} already syncs this value type"));
++    }
++    synced.retain(|(t, _, _)| *t != kind);
++    synced.push((kind, id, Box::new(codec)));
++    Ok(())
++}
++
++fn synced_codec<T: 'static>() -> Result<mod_api::AttachmentCodec<T>, mod_api::AttachmentError> {
++    let synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    synced
++        .iter()
++        .find(|(t, _, _)| *t == std::any::TypeId::of::<T>())
++        .and_then(|(_, _, codec)| codec.downcast_ref::<mod_api::AttachmentCodec<T>>())
++        .copied()
++        .ok_or(mod_api::AttachmentError::TypeMismatch)
++}
++
++/// A synced value as its static's codec saves it, initial snapshot or update alike (as before).
++fn sync_encode<T: 'static>(
++    value: &T,
++    context: &mod_api::CodecContext,
++    _initial: bool,
++) -> Result<Option<mod_api::Compound>, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.encode)(value, context)
++}
++
++fn sync_decode<T: 'static>(
++    synced: &mod_api::Compound,
++    context: &mod_api::CodecContext,
++) -> Result<T, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.decode)(synced, context)
++}
++
 +/// Registers `attachment` as its static describes it (the codec saves it, and syncs it when the
 +/// static says so; copied on death when it says so), keeping the key for its reads and writes.
 +pub(crate) fn register_attachment<T: Send + Sync + 'static>(
@@ -1088,7 +1143,8 @@ index 0000000..15d8d61
 +    if let Some(codec) = attachment.codec {
 +        descriptor = descriptor.serialize(codec);
 +        if attachment.sync {
-+            descriptor = descriptor.sync(codec);
++            synced(id, codec)?;
++            descriptor = descriptor.sync(mod_api::AttachmentSyncCodec::new(sync_encode::<T>, sync_decode::<T>));
 +        }
 +        if attachment.copy_on_death {
 +            descriptor = descriptor.copy_on_death();

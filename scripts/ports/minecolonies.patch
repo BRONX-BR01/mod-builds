@@ -628,10 +628,10 @@ index 0000000..7ab0f9c
 +}
 diff --git a/minecolonies/src/starling_sync2_attachments.rs b/src/starling_sync2_attachments.rs
 new file mode 100644
-index 0000000..15d8d61
+index 0000000..995cbdb
 --- /dev/null
 +++ b/src/starling_sync2_attachments.rs
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,140 @@
 +//! Horizon's `static X: AttachmentType<T> = AttachmentType { .. }` attachments, which Sunrise
 +//! types through the `AttachmentKey<T>` its registration returns (debt-3r-typed-attachments): the
 +//! static stays the mod's description of the attachment, `register_attachment` registers it from
@@ -654,6 +654,49 @@ index 0000000..15d8d61
 +/// The keys registered, by `namespace:name`.
 +static KEYS: Mutex<Vec<(String, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
 +
++/// The codec of each synced attachment, by its value type, for `sync_encode` and `sync_decode`: Sunrise's sync
++/// codec takes the initial-sync flag the statics' codecs don't, and a function pointer can't carry which static
++/// it serves.
++static SYNCED: Mutex<Vec<(std::any::TypeId, &'static str, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
++
++/// Keeps `codec` as the sync codec of `id`'s value type; another attachment syncing that type is refused.
++fn synced<T: Send + Sync + 'static>(id: &'static str, codec: mod_api::AttachmentCodec<T>) -> Result<(), String> {
++    let mut synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    let kind = std::any::TypeId::of::<T>();
++    if let Some((_, other, _)) = synced.iter().find(|(t, other, _)| *t == kind && *other != id) {
++        return Err(format!("{id}: {other} already syncs this value type"));
++    }
++    synced.retain(|(t, _, _)| *t != kind);
++    synced.push((kind, id, Box::new(codec)));
++    Ok(())
++}
++
++fn synced_codec<T: 'static>() -> Result<mod_api::AttachmentCodec<T>, mod_api::AttachmentError> {
++    let synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    synced
++        .iter()
++        .find(|(t, _, _)| *t == std::any::TypeId::of::<T>())
++        .and_then(|(_, _, codec)| codec.downcast_ref::<mod_api::AttachmentCodec<T>>())
++        .copied()
++        .ok_or(mod_api::AttachmentError::TypeMismatch)
++}
++
++/// A synced value as its static's codec saves it, initial snapshot or update alike (as before).
++fn sync_encode<T: 'static>(
++    value: &T,
++    context: &mod_api::CodecContext,
++    _initial: bool,
++) -> Result<Option<mod_api::Compound>, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.encode)(value, context)
++}
++
++fn sync_decode<T: 'static>(
++    synced: &mod_api::Compound,
++    context: &mod_api::CodecContext,
++) -> Result<T, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.decode)(synced, context)
++}
++
 +/// Registers `attachment` as its static describes it (the codec saves it, and syncs it when the
 +/// static says so; copied on death when it says so), keeping the key for its reads and writes.
 +pub(crate) fn register_attachment<T: Send + Sync + 'static>(
@@ -665,7 +708,8 @@ index 0000000..15d8d61
 +    if let Some(codec) = attachment.codec {
 +        descriptor = descriptor.serialize(codec);
 +        if attachment.sync {
-+            descriptor = descriptor.sync(codec);
++            synced(id, codec)?;
++            descriptor = descriptor.sync(mod_api::AttachmentSyncCodec::new(sync_encode::<T>, sync_decode::<T>));
 +        }
 +        if attachment.copy_on_death {
 +            descriptor = descriptor.copy_on_death();
@@ -1508,7 +1552,7 @@ index 0000000..16e2c71
 +    }
 +}
 diff --git a/src/support.rs b/src/support.rs
-index c02497c..8cce69d 100644
+index c02497c..4cd8b6a 100644
 --- a/src/support.rs
 +++ b/src/support.rs
 @@ -15,13 +15,17 @@
@@ -1532,7 +1576,7 @@ index c02497c..8cce69d 100644
      Text,
  };
  
-@@ -58,7 +62,7 @@ const SUMMONED: SpawnReason = SpawnReason::Command;
+@@ -58,27 +62,21 @@ const SUMMONED: SpawnReason = SpawnReason::Command;
  // ---------------------------------------------------------------------------
  
  /// A town hall's colony, saved with the hall's block entity holding it.
@@ -1541,7 +1585,13 @@ index c02497c..8cce69d 100644
      namespace: "minecolonies",
      name: "colony",
      default: placeholder_colony,
-@@ -71,7 +75,7 @@ static COLONY: AttachmentType<Colony> = AttachmentType {
+-    codec: Some(AttachmentCodec {
+-        encode: encode_colony,
+-        decode: decode_colony,
+-    }),
++    codec: Some(AttachmentCodec { encode: |value, _| encode_colony(value).map(Some), decode: |saved, _| decode_colony(saved) }),
+     copy_on_death: false,
+     sync: false,
  };
  
  /// A hut standing in a colony: which building it is, so one marker answers every job's rule.
@@ -1550,7 +1600,15 @@ index c02497c..8cce69d 100644
      namespace: "minecolonies",
      name: "hut",
      default: HutMarker::default,
-@@ -266,23 +270,50 @@ fn halls(host: &dyn Host) -> Vec<TownHall> {
+-    codec: Some(AttachmentCodec {
+-        encode: encode_hut,
+-        decode: decode_hut,
+-    }),
++    codec: Some(AttachmentCodec { encode: |value, _| encode_hut(value).map(Some), decode: |saved, _| decode_hut(saved) }),
+     copy_on_death: false,
+     sync: false,
+ };
+@@ -266,23 +264,50 @@ fn halls(host: &dyn Host) -> Vec<TownHall> {
      found
  }
  
@@ -1610,7 +1668,7 @@ index c02497c..8cce69d 100644
      }
      found
  }
-@@ -296,21 +327,18 @@ fn hall_by_id(host: &dyn Host, id: u32) -> Option<([i32; 3], Colony)> {
+@@ -296,21 +321,18 @@ fn hall_by_id(host: &dyn Host, id: u32) -> Option<([i32; 3], Colony)> {
  
  /// Writes the colony into the town hall at `pos`, replacing what was there.
  fn write_colony(host: &mut dyn ServerHost, pos: [i32; 3], colony: &Colony) {
@@ -1636,7 +1694,7 @@ index c02497c..8cce69d 100644
              return false;
          };
          let Some(pos) = entity.position(host) else {
-@@ -437,7 +465,7 @@ pub(crate) fn on_entity_place(
+@@ -437,7 +459,7 @@ pub(crate) fn on_entity_place(
      host: &mut dyn ServerHost,
      event: &mut mod_api::EntityPlaceEvent,
  ) -> Flow {
@@ -1645,7 +1703,7 @@ index c02497c..8cce69d 100644
      if is_hut(&placed) {
          queue(Pending {
              dimension: host.dimension().to_owned(),
-@@ -463,7 +491,7 @@ pub(crate) fn on_entity_place(
+@@ -463,7 +485,7 @@ pub(crate) fn on_entity_place(
      let Some(player) = host.player(uuid) else {
          return Flow::Continue;
      };
@@ -1654,7 +1712,7 @@ index c02497c..8cce69d 100644
          return Flow::Continue;
      };
      let owner = Owner {
-@@ -501,12 +529,12 @@ fn complete(host: &mut dyn ServerHost, level: LevelRef, item: Pending) {
+@@ -501,12 +523,12 @@ fn complete(host: &mut dyn ServerHost, level: LevelRef, item: Pending) {
      let Some(block) = level.block(host, pos) else {
          return;
      };
@@ -1669,7 +1727,7 @@ index c02497c..8cce69d 100644
                      Holder::BlockEntity(pos),
                      HutMarker { building: block },
                  );
-@@ -552,11 +580,11 @@ pub(crate) fn on_player_destroyed_block(
+@@ -552,11 +574,11 @@ pub(crate) fn on_player_destroyed_block(
      host: &mut dyn ServerHost,
      event: &mod_api::PlayerDestroyedBlockEvent,
  ) {
@@ -1683,7 +1741,7 @@ index c02497c..8cce69d 100644
  }
  
  /// A level's tick ended on the server: completes the placements queued in that level, then
-@@ -566,7 +594,7 @@ pub(crate) fn on_player_destroyed_block(
+@@ -566,7 +588,7 @@ pub(crate) fn on_player_destroyed_block(
  /// write-back (HANDOVER §9d) — so the chest is filled here, as a delta, not from the job's tick.
  pub(crate) fn on_level_tick_post(host: &mut dyn ServerHost, level: LevelRef) {
      // `level.dimension().id(host)` is the level's own dimension name; `server_tick` has no level.
@@ -1692,7 +1750,7 @@ index c02497c..8cce69d 100644
      let mut queue = PENDING
          .lock()
          .expect("the pending-placement queue is never poisoned by a panic-free push");
-@@ -713,7 +741,7 @@ fn insert_drops(
+@@ -713,7 +735,7 @@ fn insert_drops(
              for stack in left.drain(..) {
                  let resource = ItemResource::of(&stack);
                  let count = u64::from(stack.count());
@@ -1701,7 +1759,7 @@ index c02497c..8cce69d 100644
                  if let Some(remainder) = stack.shrink(put) {
                      rest.push(remainder);
                  }
-@@ -746,7 +774,7 @@ fn take_one(
+@@ -746,7 +768,7 @@ fn take_one(
          let Some(storage) = level.capability(host, &mod_api::STORAGE, chest, None) else {
              return Ok::<bool, ()>(false);
          };
@@ -1710,7 +1768,7 @@ index c02497c..8cce69d 100644
      })
      .unwrap_or(false)
  }
-@@ -755,14 +783,13 @@ fn take_one(
+@@ -755,14 +777,13 @@ fn take_one(
  fn plant(host: &mut dyn ServerHost, level: LevelRef, stump: [i32; 3], sapling: &str) {
      let soil = level
          .block(host, [stump[0], stump[1] - 1, stump[2]])
@@ -1727,7 +1785,7 @@ index c02497c..8cce69d 100644
          != Some(AIR)
      {
          return;
-@@ -789,7 +816,7 @@ fn item_key(host: &dyn Host, id: &str) -> Option<mod_api::ItemKey> {
+@@ -789,7 +810,7 @@ fn item_key(host: &dyn Host, id: &str) -> Option<mod_api::ItemKey> {
  /// pin). The colony is read back from the store at the hall's own position, which the tick has.
  pub(crate) fn on_hall_tick(host: &mut dyn ServerHost, pos: [i32; 3]) {
      let Some(colony) = COLONY
@@ -1736,7 +1794,7 @@ index c02497c..8cce69d 100644
          .ok()
          .flatten()
      else {
-@@ -820,7 +847,11 @@ pub(crate) fn on_citizen_tick(host: &mut dyn ServerHost, entity: EntityRef) {
+@@ -820,7 +841,11 @@ pub(crate) fn on_citizen_tick(host: &mut dyn ServerHost, entity: EntityRef) {
      let Some(level) = entity.level(host) else {
          return;
      };
@@ -1749,7 +1807,7 @@ index c02497c..8cce69d 100644
          return;
      };
      let Some(colony_id) = read_colony_tag(&tags) else {
-@@ -961,8 +992,8 @@ fn ask_for(
+@@ -961,8 +986,8 @@ fn ask_for(
  /// The item id in an entity's main hand, or `None` for an empty hand (or an unreadable entity).
  fn held_item(host: &dyn Host, entity: EntityRef) -> Option<String> {
      let living = host.living(entity)?;
@@ -1760,7 +1818,7 @@ index c02497c..8cce69d 100644
  }
  
  /// The item id in a roster citizen's main hand, resolved through its entity uuid.
-@@ -975,7 +1006,7 @@ fn citizen_hand(host: &mut dyn ServerHost, citizen: &str) -> Option<String> {
+@@ -975,7 +1000,7 @@ fn citizen_hand(host: &mut dyn ServerHost, citizen: &str) -> Option<String> {
  /// A roster citizen's saved saturation at `hall`, read from the live colony record.
  fn citizen_saturation(host: &mut dyn ServerHost, hall: [i32; 3], citizen: &str) -> Option<u8> {
      COLONY
@@ -1769,7 +1827,7 @@ index c02497c..8cce69d 100644
          .ok()
          .flatten()
          .and_then(|colony| colony.citizen(citizen).map(|citizen| citizen.saturation))
-@@ -1104,7 +1135,7 @@ fn update_colony(
+@@ -1104,7 +1129,7 @@ fn update_colony(
      change: impl FnOnce(&mut Colony) -> bool,
  ) {
      let Some(mut colony) = COLONY
@@ -1778,7 +1836,7 @@ index c02497c..8cce69d 100644
          .ok()
          .flatten()
      else {
-@@ -1177,7 +1208,7 @@ fn lumberjack_work(
+@@ -1177,7 +1202,7 @@ fn lumberjack_work(
          }
          Some(Step::Fell(log)) => {
              let pos = [log.x, log.y, log.z];
@@ -1787,7 +1845,7 @@ index c02497c..8cce69d 100644
                  return;
              };
              let Some(drops) = drops else {
-@@ -1232,11 +1263,11 @@ fn miner_work(
+@@ -1232,11 +1257,11 @@ fn miner_work(
      match miner_next(stand, colony, floor, |pos| {
          level
              .block(host, [pos.x, pos.y, pos.z])
@@ -1801,7 +1859,7 @@ index c02497c..8cce69d 100644
                  return;
              };
              let Some(drops) = drops else {
-@@ -1283,7 +1314,7 @@ fn nearest_tree(
+@@ -1283,7 +1308,7 @@ fn nearest_tree(
                  }
                  let Some(id) = level
                      .block(host, [pos.x, pos.y, pos.z])
@@ -1810,7 +1868,7 @@ index c02497c..8cce69d 100644
                  else {
                      continue;
                  };
-@@ -1301,7 +1332,7 @@ fn nearest_tree(
+@@ -1301,7 +1326,7 @@ fn nearest_tree(
      Some(tree_at(seed, &log, |pos| {
          level
              .block(host, [pos.x, pos.y, pos.z])
@@ -1819,7 +1877,7 @@ index c02497c..8cce69d 100644
      }))
  }
  
-@@ -1353,29 +1384,29 @@ pub(crate) fn on_register_commands(event: &mut RegisterCommandsEvent<'_>) {
+@@ -1353,29 +1378,29 @@ pub(crate) fn on_register_commands(event: &mut RegisterCommandsEvent<'_>) {
      for root in ["minecolonies", "mc"] {
          event
              .commands
@@ -1857,7 +1915,7 @@ index c02497c..8cce69d 100644
          }
      }
  }
-@@ -1446,7 +1477,7 @@ fn word_argument(event: &RunModCommandEvent<'_>, name: &str) -> Option<String> {
+@@ -1446,7 +1471,7 @@ fn word_argument(event: &RunModCommandEvent<'_>, name: &str) -> Option<String> {
  }
  
  fn feedback(host: &mut dyn ServerHost, line: String) {
@@ -1866,7 +1924,7 @@ index c02497c..8cce69d 100644
  }
  
  fn no_colony(host: &mut dyn ServerHost) {
-@@ -1554,6 +1585,7 @@ fn hire(host: &mut dyn ServerHost, player: PlayerRef, event: &RunModCommandEvent
+@@ -1554,6 +1579,7 @@ fn hire(host: &mut dyn ServerHost, player: PlayerRef, event: &RunModCommandEvent
          .command
          .dimension
          .id(host)

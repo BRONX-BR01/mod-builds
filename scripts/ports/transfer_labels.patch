@@ -1,5 +1,5 @@
 diff --git a/src/lib.rs b/src/lib.rs
-index c515fb9..f65fa93 100644
+index c515fb9..af8fa9f 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -12,15 +12,16 @@
@@ -22,7 +22,19 @@ index c515fb9..f65fa93 100644
  };
  
  use crate::runtime::{
-@@ -80,6 +81,12 @@ struct Mod;
+@@ -65,10 +66,7 @@ static LABELS: AttachmentType<LabelStore> = AttachmentType {
+     namespace: "transfer_labels",
+     name: "labels",
+     default: LabelStore::default,
+-    codec: Some(AttachmentCodec {
+-        encode: encode_store,
+-        decode: decode_store,
+-    }),
++    codec: Some(AttachmentCodec { encode: |value, _| encode_store(value).map(Some), decode: |saved, _| decode_store(saved) }),
+     copy_on_death: false,
+     sync: false,
+ };
+@@ -80,6 +78,12 @@ struct Mod;
  
  #[mod_api::sunrise_mod]
  impl Hooks for Mod {
@@ -35,7 +47,7 @@ index c515fb9..f65fa93 100644
      /// A level's tick pass (upstream's `LevelTickEvent.Pre`): every due label in that level
      /// moves its items. Only the server owns the labels and the containers.
      fn level_tick_pre(&self, host: HostSide, event: &mut LevelTickPreEvent) {
-@@ -117,31 +124,31 @@ impl Hooks for Mod {
+@@ -117,31 +121,31 @@ impl Hooks for Mod {
      /// Declares `/transfer_labels …`, the configuration path this slice has instead of the GUI.
      fn register_commands(&self, _host: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
          for usage in USAGES {
@@ -88,7 +100,7 @@ index c515fb9..f65fa93 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -193,7 +200,7 @@ fn decode_store(root: &Compound) -> Result<LabelStore, AttachmentError> {
+@@ -193,7 +197,7 @@ fn decode_store(root: &Compound) -> Result<LabelStore, AttachmentError> {
  /// The level's labels, or an empty store where it has none yet.
  fn read_labels(host: &mut dyn ServerHost) -> LabelStore {
      LABELS
@@ -97,7 +109,7 @@ index c515fb9..f65fa93 100644
          .ok()
          .flatten()
          .unwrap_or_default()
-@@ -202,7 +209,7 @@ fn read_labels(host: &mut dyn ServerHost) -> LabelStore {
+@@ -202,7 +206,7 @@ fn read_labels(host: &mut dyn ServerHost) -> LabelStore {
  /// Writes the level's labels back; false where the level cannot hold them.
  fn write_labels(host: &mut dyn ServerHost, store: &LabelStore) -> bool {
      LABELS
@@ -106,7 +118,7 @@ index c515fb9..f65fa93 100644
          .is_ok()
  }
  
-@@ -265,7 +272,7 @@ fn move_once(host: &mut dyn ServerHost, level: LevelRef, key: LabelKey, label: &
+@@ -265,7 +269,7 @@ fn move_once(host: &mut dyn ServerHost, level: LevelRef, key: LabelKey, label: &
              &destination,
              |held| held.item() == item,
              plan.amount,
@@ -115,7 +127,7 @@ index c515fb9..f65fa93 100644
          )
      });
  }
-@@ -288,7 +295,7 @@ fn slots_of(
+@@ -288,7 +292,7 @@ fn slots_of(
              continue;
          }
          slots.push(Slot {
@@ -124,7 +136,7 @@ index c515fb9..f65fa93 100644
              count,
              can_take: true,
          });
-@@ -306,7 +313,7 @@ fn counts_of(
+@@ -306,7 +310,7 @@ fn counts_of(
          let Some(resource) = handler.resource(host, index) else {
              continue;
          };
@@ -133,7 +145,7 @@ index c515fb9..f65fa93 100644
          let amount = handler.amount(host, index);
          match counts.iter_mut().find(|(known, _)| *known == item) {
              Some((_, held)) => *held = held.saturating_add(amount),
-@@ -347,7 +354,7 @@ fn attach(host: &mut dyn ServerHost, click: &BlockClick<'_>) -> bool {
+@@ -347,7 +351,7 @@ fn attach(host: &mut dyn ServerHost, click: &BlockClick<'_>) -> bool {
      let Some(stack) = click.stack else {
          return false;
      };
@@ -142,7 +154,7 @@ index c515fb9..f65fa93 100644
          return false;
      };
      let Some(face) = face_of(click.hit.face) else {
-@@ -414,7 +421,7 @@ fn consume_one(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -> bool
+@@ -414,7 +418,7 @@ fn consume_one(host: &mut dyn ServerHost, player: PlayerRef, hand: Hand) -> bool
      let Some(living) = host.living(player.entity()) else {
          return false;
      };
@@ -151,7 +163,7 @@ index c515fb9..f65fa93 100644
          return false;
      };
      let left = if stack.count() > 1 {
-@@ -439,10 +446,10 @@ fn remove_clicked(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3]) -> b
+@@ -439,10 +443,10 @@ fn remove_clicked(host: &mut dyn ServerHost, pos: [i32; 3], face: [i32; 3]) -> b
      let Some(living) = host.living(player.entity()) else {
          return false;
      };
@@ -164,7 +176,7 @@ index c515fb9..f65fa93 100644
          return false;
      }
      let Some(face) = face_of(face) else {
-@@ -915,3 +922,5 @@ mod tests {
+@@ -915,3 +919,5 @@ mod tests {
          );
      }
  }
@@ -631,10 +643,10 @@ index 0000000..7ab0f9c
 +}
 diff --git a/transfer_labels/src/starling_sync2_attachments.rs b/src/starling_sync2_attachments.rs
 new file mode 100644
-index 0000000..15d8d61
+index 0000000..995cbdb
 --- /dev/null
 +++ b/src/starling_sync2_attachments.rs
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,140 @@
 +//! Horizon's `static X: AttachmentType<T> = AttachmentType { .. }` attachments, which Sunrise
 +//! types through the `AttachmentKey<T>` its registration returns (debt-3r-typed-attachments): the
 +//! static stays the mod's description of the attachment, `register_attachment` registers it from
@@ -657,6 +669,49 @@ index 0000000..15d8d61
 +/// The keys registered, by `namespace:name`.
 +static KEYS: Mutex<Vec<(String, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
 +
++/// The codec of each synced attachment, by its value type, for `sync_encode` and `sync_decode`: Sunrise's sync
++/// codec takes the initial-sync flag the statics' codecs don't, and a function pointer can't carry which static
++/// it serves.
++static SYNCED: Mutex<Vec<(std::any::TypeId, &'static str, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
++
++/// Keeps `codec` as the sync codec of `id`'s value type; another attachment syncing that type is refused.
++fn synced<T: Send + Sync + 'static>(id: &'static str, codec: mod_api::AttachmentCodec<T>) -> Result<(), String> {
++    let mut synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    let kind = std::any::TypeId::of::<T>();
++    if let Some((_, other, _)) = synced.iter().find(|(t, other, _)| *t == kind && *other != id) {
++        return Err(format!("{id}: {other} already syncs this value type"));
++    }
++    synced.retain(|(t, _, _)| *t != kind);
++    synced.push((kind, id, Box::new(codec)));
++    Ok(())
++}
++
++fn synced_codec<T: 'static>() -> Result<mod_api::AttachmentCodec<T>, mod_api::AttachmentError> {
++    let synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    synced
++        .iter()
++        .find(|(t, _, _)| *t == std::any::TypeId::of::<T>())
++        .and_then(|(_, _, codec)| codec.downcast_ref::<mod_api::AttachmentCodec<T>>())
++        .copied()
++        .ok_or(mod_api::AttachmentError::TypeMismatch)
++}
++
++/// A synced value as its static's codec saves it, initial snapshot or update alike (as before).
++fn sync_encode<T: 'static>(
++    value: &T,
++    context: &mod_api::CodecContext,
++    _initial: bool,
++) -> Result<Option<mod_api::Compound>, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.encode)(value, context)
++}
++
++fn sync_decode<T: 'static>(
++    synced: &mod_api::Compound,
++    context: &mod_api::CodecContext,
++) -> Result<T, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.decode)(synced, context)
++}
++
 +/// Registers `attachment` as its static describes it (the codec saves it, and syncs it when the
 +/// static says so; copied on death when it says so), keeping the key for its reads and writes.
 +pub(crate) fn register_attachment<T: Send + Sync + 'static>(
@@ -668,7 +723,8 @@ index 0000000..15d8d61
 +    if let Some(codec) = attachment.codec {
 +        descriptor = descriptor.serialize(codec);
 +        if attachment.sync {
-+            descriptor = descriptor.sync(codec);
++            synced(id, codec)?;
++            descriptor = descriptor.sync(mod_api::AttachmentSyncCodec::new(sync_encode::<T>, sync_decode::<T>));
 +        }
 +        if attachment.copy_on_death {
 +            descriptor = descriptor.copy_on_death();

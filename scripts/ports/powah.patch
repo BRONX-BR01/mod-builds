@@ -219,7 +219,7 @@ index f75a7f7..03029a7 100644
 +
 +mod starling_sync2;
 diff --git a/src/powah.rs b/src/powah.rs
-index a1faf11..7c7dd02 100644
+index a1faf11..210aefc 100644
 --- a/src/powah.rs
 +++ b/src/powah.rs
 @@ -11,18 +11,20 @@
@@ -303,7 +303,7 @@ index a1faf11..7c7dd02 100644
          slots: TRANSMITTER_SLOTS,
          faces: std::array::from_fn(|_| slots.clone()),
          inputs: slots.clone(),
-@@ -1093,7 +1101,7 @@ impl ChannelStore {
+@@ -1093,14 +1101,11 @@ impl ChannelStore {
  
  /// The owner's ender network as the level holds it. Saved by its codec, so a channel's FE survives
  /// a relaunch exactly as upstream's `powah_network` does.
@@ -312,7 +312,15 @@ index a1faf11..7c7dd02 100644
      namespace: "powah",
      name: "ender_channels",
      default: ChannelStore::default,
-@@ -1168,7 +1176,7 @@ fn decode_channels(root: &Compound) -> Result<ChannelStore, AttachmentError> {
+-    codec: Some(AttachmentCodec {
+-        encode: encode_channels,
+-        decode: decode_channels,
+-    }),
++    codec: Some(AttachmentCodec { encode: |value, _| encode_channels(value).map(Some), decode: |saved, _| decode_channels(saved) }),
+     copy_on_death: false,
+     sync: false,
+ };
+@@ -1168,7 +1173,7 @@ fn decode_channels(root: &Compound) -> Result<ChannelStore, AttachmentError> {
  /// The level's ender network, or an empty one where it has none yet.
  fn read_channels(host: &mut dyn ServerHost) -> ChannelStore {
      ENDER_CHANNELS
@@ -321,7 +329,7 @@ index a1faf11..7c7dd02 100644
          .ok()
          .flatten()
          .unwrap_or_default()
-@@ -1177,7 +1185,7 @@ fn read_channels(host: &mut dyn ServerHost) -> ChannelStore {
+@@ -1177,7 +1182,7 @@ fn read_channels(host: &mut dyn ServerHost) -> ChannelStore {
  /// Writes the level's ender network back; false where the level cannot hold it.
  fn write_channels(host: &mut dyn ServerHost, store: &ChannelStore) -> bool {
      ENDER_CHANNELS
@@ -330,7 +338,7 @@ index a1faf11..7c7dd02 100644
          .is_ok()
  }
  
-@@ -1235,7 +1243,8 @@ impl EnergyHandler for EnderEnergy {
+@@ -1235,7 +1240,8 @@ impl EnergyHandler for EnderEnergy {
      /// `AbstractEnergyStorage.receiveEnergy`: at most the room, the tier's transfer and the offer.
      /// `AbstractEnderTile.canReceiveEnergy` is `checkRedstone() && super…`, so a shut gate refuses
      /// the fill — for a foreign mover too, which is why the gate is here and not only in the tick.
@@ -340,7 +348,7 @@ index a1faf11..7c7dd02 100644
          if !gate_open_at(host, self.level, self.pos) {
              return 0;
          }
-@@ -1255,11 +1264,13 @@ impl EnergyHandler for EnderEnergy {
+@@ -1255,11 +1261,13 @@ impl EnergyHandler for EnderEnergy {
              return 0;
          }
          u32::try_from(moved).unwrap_or(0)
@@ -355,7 +363,7 @@ index a1faf11..7c7dd02 100644
          if !gate_open_at(host, self.level, self.pos) {
              return 0;
          }
-@@ -1279,6 +1290,7 @@ impl EnergyHandler for EnderEnergy {
+@@ -1279,6 +1287,7 @@ impl EnergyHandler for EnderEnergy {
              return 0;
          }
          u32::try_from(moved).unwrap_or(0)
@@ -363,7 +371,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -1287,7 +1299,7 @@ impl EnergyHandler for EnderEnergy {
+@@ -1287,7 +1296,7 @@ impl EnergyHandler for EnderEnergy {
  /// answer no handler at all, which is upstream's `getExternalStorage` answering null there — a
  /// neighbour on those faces sees no energy capability, as `canSurvive` expects.
  pub(crate) fn ender_capability(
@@ -372,7 +380,7 @@ index a1faf11..7c7dd02 100644
      at: BlockSide,
      state: mod_api::BlockState,
      entity: Option<mod_api::BlockEntityRef>,
-@@ -1344,42 +1356,40 @@ impl BlockPart for EnderPart {}
+@@ -1344,42 +1353,40 @@ impl BlockPart for EnderPart {}
  
  #[mod_api::sunrise_part]
  impl BlockEntityPart for EnderPart {
@@ -427,7 +435,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -1399,7 +1409,7 @@ fn absorb_extender(
+@@ -1399,7 +1406,7 @@ fn absorb_extender(
      let Some(stack) = items.get(ENDER_EXTENDER_SLOT).and_then(Option::as_ref) else {
          return false;
      };
@@ -436,7 +444,7 @@ index a1faf11..7c7dd02 100644
      let Some(capacity) = cell_of(&id).map(|cell| cell.capacity) else {
          return false;
      };
-@@ -1434,7 +1444,7 @@ fn charge_from_channel(
+@@ -1434,7 +1441,7 @@ fn charge_from_channel(
      let mut rooms = Vec::with_capacity(ENDER_CHARGE_SLOTS);
      for slot in first..first + ENDER_CHARGE_SLOTS {
          rooms.push(items.get(slot).and_then(Option::as_ref).map_or(0, |stack| {
@@ -445,7 +453,7 @@ index a1faf11..7c7dd02 100644
              item_buffer(&id).map_or(0, |buffer| {
                  // The item's own capability caps one call too (`Info.maxInsert`), and the pass's
                  // per-slot limit and the room are both minima, so the cap folds into the room.
-@@ -1570,7 +1580,7 @@ fn input_ids(host: &dyn Host, items: &[Option<mod_api::ItemStack>]) -> Vec<Strin
+@@ -1570,7 +1577,7 @@ fn input_ids(host: &dyn Host, items: &[Option<mod_api::ItemStack>]) -> Vec<Strin
          .iter()
          .skip(1)
          .flatten()
@@ -454,7 +462,7 @@ index a1faf11..7c7dd02 100644
          .collect()
  }
  
-@@ -1588,7 +1598,7 @@ pub(crate) fn read_orb(
+@@ -1588,7 +1595,7 @@ pub(crate) fn read_orb(
          // `items` with its container, but a freshly placed orb answers before its
          // first tick) reads as empty rather than as a missing orb.
          if let Ok(Some(stack)) = entity.item_slot(&*host, slot) {
@@ -463,7 +471,7 @@ index a1faf11..7c7dd02 100644
          }
      }
      let recipe = {
-@@ -1606,15 +1616,15 @@ pub(crate) fn read_orb(
+@@ -1606,15 +1613,15 @@ pub(crate) fn read_orb(
  /// the buffer the rods fill, and produce when it reaches the recipe's energy. The
  /// payload is left `Changed` only when something was written, so a waiting orb
  /// does not dirty its chunk every tick and a rod's fill survives it.
@@ -484,7 +492,7 @@ index a1faf11..7c7dd02 100644
      let ids: Vec<&str> = inputs.iter().map(String::as_str).collect();
      let step = crate::runtime::orb_step(&ids, energy, recorded.as_deref());
      let mut changed = resized;
-@@ -1625,8 +1635,8 @@ fn orb_tick(host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) ->
+@@ -1625,8 +1632,8 @@ fn orb_tick(host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) ->
              let output = host
                  .item_key(&Identifier::parse(recipe.output).expect("a registry id"))
                  .and_then(|item| mod_api::ItemStack::new(item, recipe.count.unsigned_abs()));
@@ -495,7 +503,7 @@ index a1faf11..7c7dd02 100644
              write_string(&mut saved, KEY_RECIPE, NO_RECIPE);
              changed = true;
          }
-@@ -1648,7 +1658,7 @@ fn orb_tick(host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) ->
+@@ -1648,7 +1655,7 @@ fn orb_tick(host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) ->
          changed = true;
      }
      if let Tag::Compound(nbt) = saved {
@@ -504,7 +512,7 @@ index a1faf11..7c7dd02 100644
      }
      changed
  }
-@@ -2060,6 +2070,7 @@ pub(crate) fn rod_of(block: &str) -> Option<RodTier> {
+@@ -2060,6 +2067,7 @@ pub(crate) fn rod_of(block: &str) -> Option<RodTier> {
  /// allows; there is no menu (no GUI in this port).
  pub(crate) fn orb_container() -> ModContainer {
      ModContainer {
@@ -512,7 +520,7 @@ index a1faf11..7c7dd02 100644
          slots: ORB_SLOTS,
          faces: std::array::from_fn(|_| (0..ORB_SLOTS).collect()),
          inputs: (1..ORB_SLOTS).collect(),
-@@ -2166,7 +2177,7 @@ pub(crate) fn level_now(host: &dyn ServerHost) -> Option<LevelRef> {
+@@ -2166,7 +2174,7 @@ pub(crate) fn level_now(host: &dyn ServerHost) -> Option<LevelRef> {
  
  /// The id of the block at `pos`, if there is one.
  pub(crate) fn block_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Option<String> {
@@ -521,7 +529,7 @@ index a1faf11..7c7dd02 100644
  }
  
  /// What a solar panel at `pos` reads of the sky, upstream's three reads: `canSeeSky` at the block
-@@ -2189,24 +2200,24 @@ pub(crate) fn sky_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Sky {
+@@ -2189,24 +2197,24 @@ pub(crate) fn sky_at(host: &dyn Host, level: LevelRef, pos: [i32; 3]) -> Sky {
  /// gameplay (review finding 2026-11-18). `channel` and `redstone` are the same kind of control:
  /// upstream chooses them in the block's GUI, which this port does not have, so each packet's
  /// effect (`SetChannelPacket`, `NextRedstoneModePacket`) is a command here.
@@ -552,7 +560,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -2313,7 +2324,7 @@ fn charge_readout_from(
+@@ -2313,7 +2321,7 @@ fn charge_readout_from(
                  .item_slot(&*host, u32::try_from(slot).unwrap_or(u32::MAX))
                  .ok()
                  .flatten()?;
@@ -561,7 +569,7 @@ index a1faf11..7c7dd02 100644
              let capacity = item_buffer(&item).map_or(0, |buffer| buffer.capacity);
              Some((
                  item,
-@@ -2343,7 +2354,7 @@ pub(crate) fn info_line(host: &mut dyn ServerHost, pos: [i32; 3]) -> Option<Stri
+@@ -2343,7 +2351,7 @@ pub(crate) fn info_line(host: &mut dyn ServerHost, pos: [i32; 3]) -> Option<Stri
                  .item_slot(&*host, FUEL_SLOT as u32)
                  .ok()
                  .flatten()
@@ -570,7 +578,7 @@ index a1faf11..7c7dd02 100644
              let charge = charge_readout(host, entity, slots);
              (state.energy, state.carbon, fuel, charge)
          }
-@@ -2566,11 +2577,6 @@ impl BlockPart for FurnatorPart {}
+@@ -2566,11 +2574,6 @@ impl BlockPart for FurnatorPart {}
  
  #[mod_api::sunrise_part]
  impl BlockEntityPart for FurnatorPart {
@@ -582,7 +590,7 @@ index a1faf11..7c7dd02 100644
      /// One server tick: load the fuel upstream would, burn one tick of carbon,
      /// then queue this position for the level's move phase. The payload is left
      /// `Changed` only when something moved, so an idle furnator does not dirty its
-@@ -2579,14 +2585,16 @@ impl BlockEntityPart for FurnatorPart {
+@@ -2579,14 +2582,16 @@ impl BlockEntityPart for FurnatorPart {
      /// `FurnatorTile.postTick` runs the burn behind `checkRedstone()` and its
      /// `extractFromSides` (this port's move phase) outside it: a shut gate stops the fuel and the
      /// carbon, not the FE the buffer already holds.
@@ -604,7 +612,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -2643,25 +2651,22 @@ impl BlockPart for IdlePart {}
+@@ -2643,25 +2648,22 @@ impl BlockPart for IdlePart {}
  
  #[mod_api::sunrise_part]
  impl BlockEntityPart for IdlePart {
@@ -635,7 +643,7 @@ index a1faf11..7c7dd02 100644
          let before = int(&saved, KEY_ENERGY);
          let mut energy = crate::runtime::clamp_energy(before, rules.capacity);
          let charged = charge_items(
-@@ -2669,7 +2674,7 @@ impl BlockEntityPart for IdlePart {
+@@ -2669,7 +2671,7 @@ impl BlockEntityPart for IdlePart {
              rules.slots,
              energy,
              rules.transfer,
@@ -644,7 +652,7 @@ index a1faf11..7c7dd02 100644
          );
          energy -= charged;
          let changed = energy != before;
-@@ -2677,11 +2682,12 @@ impl BlockEntityPart for IdlePart {
+@@ -2677,11 +2679,12 @@ impl BlockEntityPart for IdlePart {
              write_int(&mut saved, KEY_ENERGY, energy);
          }
          if let Tag::Compound(nbt) = saved {
@@ -659,7 +667,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -2704,20 +2710,17 @@ impl BlockPart for HopperPart {}
+@@ -2704,20 +2707,17 @@ impl BlockPart for HopperPart {}
  
  #[mod_api::sunrise_part]
  impl BlockEntityPart for HopperPart {
@@ -684,7 +692,7 @@ index a1faf11..7c7dd02 100644
          let before = int(&saved, KEY_ENERGY);
          let energy = crate::runtime::clamp_energy(before, self.tier.capacity);
          let changed = energy != before;
-@@ -2725,11 +2728,12 @@ impl BlockEntityPart for HopperPart {
+@@ -2725,11 +2725,12 @@ impl BlockEntityPart for HopperPart {
              write_int(&mut saved, KEY_ENERGY, energy);
          }
          if let Tag::Compound(nbt) = saved {
@@ -699,7 +707,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -2751,26 +2755,24 @@ impl BlockPart for SolarPart {}
+@@ -2751,26 +2752,24 @@ impl BlockPart for SolarPart {}
  
  #[mod_api::sunrise_part]
  impl BlockEntityPart for SolarPart {
@@ -733,7 +741,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -2779,15 +2781,15 @@ impl BlockEntityPart for SolarPart {
+@@ -2779,15 +2778,15 @@ impl BlockEntityPart for SolarPart {
  /// it is daylight. Answers whether anything changed.
  fn solar_tick(
      host: &mut dyn ServerHost,
@@ -753,7 +761,7 @@ index a1faf11..7c7dd02 100644
      let before = clamp_energy(int(&saved, KEY_ENERGY), tier.capacity);
      let mut energy = before;
      let charged = charge_items(
-@@ -2795,14 +2797,14 @@ fn solar_tick(
+@@ -2795,14 +2794,14 @@ fn solar_tick(
          SOLAR_SLOTS,
          energy,
          tier.transfer,
@@ -770,7 +778,7 @@ index a1faf11..7c7dd02 100644
              // Upstream's Lens of Ender stands in for the sky; the item and the panel's upgrade
              // slot are not ported (see `notes.md`), so no panel this port places has one.
              false,
-@@ -2815,7 +2817,7 @@ fn solar_tick(
+@@ -2815,7 +2814,7 @@ fn solar_tick(
          write_int(&mut saved, KEY_ENERGY, energy);
      }
      if let Tag::Compound(nbt) = saved {
@@ -779,7 +787,7 @@ index a1faf11..7c7dd02 100644
      }
      resized || charged > 0 || produced > 0
  }
-@@ -2837,22 +2839,18 @@ impl BlockPart for TransmitterPart {}
+@@ -2837,22 +2836,18 @@ impl BlockPart for TransmitterPart {}
  
  #[mod_api::sunrise_part]
  impl BlockEntityPart for TransmitterPart {
@@ -807,7 +815,7 @@ index a1faf11..7c7dd02 100644
              .items
              .get(TRANSMITTER_CARD_SLOT)
              .and_then(Option::as_ref);
-@@ -2867,11 +2865,12 @@ impl BlockEntityPart for TransmitterPart {
+@@ -2867,11 +2862,12 @@ impl BlockEntityPart for TransmitterPart {
              write_int(&mut saved, KEY_ENERGY, energy);
          }
          if let Tag::Compound(nbt) = saved {
@@ -822,7 +830,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -2891,7 +2890,7 @@ fn charge_bound_player(
+@@ -2891,7 +2887,7 @@ fn charge_bound_player(
      let Some(card) = card else {
          return 0;
      };
@@ -831,7 +839,7 @@ index a1faf11..7c7dd02 100644
          return 0;
      }
      let Some(bound) = bound_player_of(card) else {
-@@ -2959,7 +2958,7 @@ fn charge_player_inventory(
+@@ -2959,7 +2955,7 @@ fn charge_player_inventory(
              continue;
          };
          let moved = host
@@ -840,7 +848,7 @@ index a1faf11..7c7dd02 100644
              .unwrap_or(0);
          charged += i32::try_from(moved.min(asked)).unwrap_or(0);
      }
-@@ -2983,7 +2982,7 @@ impl ItemPart for CardPart {
+@@ -2983,7 +2979,7 @@ impl ItemPart for CardPart {
              return Some(InteractionResult::Pass);
          }
          let player = host.player(event.player)?;
@@ -849,7 +857,7 @@ index a1faf11..7c7dd02 100644
          let slot = hand_slot(&*host, player, event.hand)?;
          let mut bound = event.stack.clone();
          bound
-@@ -3064,16 +3063,14 @@ impl BlockPart for OrbPart {}
+@@ -3064,16 +3060,14 @@ impl BlockPart for OrbPart {}
  
  #[mod_api::sunrise_part]
  impl BlockEntityPart for OrbPart {
@@ -871,7 +879,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -3082,21 +3079,21 @@ impl BlockEntityPart for OrbPart {
+@@ -3082,21 +3076,21 @@ impl BlockEntityPart for OrbPart {
  /// written back. Answers whether anything changed.
  fn burn(
      host: &mut dyn ServerHost,
@@ -898,7 +906,7 @@ index a1faf11..7c7dd02 100644
          };
          let burn_time = fuel.peek();
          if state.load_fuel(burn_time) {
-@@ -3112,12 +3109,12 @@ fn burn(
+@@ -3112,12 +3106,12 @@ fn burn(
          kind_item_slots(Kind::Furnator(tier)),
          state.energy,
          tier.transfer,
@@ -913,7 +921,7 @@ index a1faf11..7c7dd02 100644
      }
      resized || took || produced || charged > 0
  }
-@@ -3144,7 +3141,7 @@ fn charge_items(
+@@ -3144,7 +3138,7 @@ fn charge_items(
          let Some(stack) = items[slot].as_ref() else {
              continue;
          };
@@ -922,7 +930,7 @@ index a1faf11..7c7dd02 100644
          let Some(buffer) = item_buffer(&id) else {
              continue;
          };
-@@ -3221,9 +3218,15 @@ pub(crate) fn on_block_drops(level: &dyn LevelHost, event: &mut BlockDropsEvent<
+@@ -3221,9 +3215,15 @@ pub(crate) fn on_block_drops(level: &dyn LevelHost, event: &mut BlockDropsEvent<
      let Some(item) = item_of(block) else {
          return Flow::Continue;
      };
@@ -941,7 +949,7 @@ index a1faf11..7c7dd02 100644
          }
      }
      Flow::Continue
-@@ -3365,11 +3368,11 @@ impl MachineEnergy {
+@@ -3365,11 +3365,11 @@ impl MachineEnergy {
      }
  
      /// Rewrites the item as holding `energy`: `moved` when that went through.
@@ -955,7 +963,7 @@ index a1faf11..7c7dd02 100644
              moved
          } else {
              0
-@@ -3387,7 +3390,8 @@ impl EnergyHandler for MachineEnergy {
+@@ -3387,7 +3387,8 @@ impl EnergyHandler for MachineEnergy {
          u32::try_from(self.buffer.capacity).unwrap_or(0)
      }
  
@@ -965,7 +973,7 @@ index a1faf11..7c7dd02 100644
          let held = self.held(host);
          let room = self.buffer.capacity.saturating_sub(held);
          let moved = crate::runtime::charge_step(
-@@ -3400,9 +3404,11 @@ impl EnergyHandler for MachineEnergy {
+@@ -3400,9 +3401,11 @@ impl EnergyHandler for MachineEnergy {
              moved => u32::try_from(self.rewrite(host, tx, held.saturating_add(moved), moved))
                  .unwrap_or(0),
          }
@@ -978,7 +986,7 @@ index a1faf11..7c7dd02 100644
          let held = self.held(host);
          let moved = i32::try_from(amount)
              .unwrap_or(i32::MAX)
-@@ -3413,6 +3419,7 @@ impl EnergyHandler for MachineEnergy {
+@@ -3413,6 +3416,7 @@ impl EnergyHandler for MachineEnergy {
              moved => u32::try_from(self.rewrite(host, tx, held.saturating_sub(moved), moved))
                  .unwrap_or(0),
          }
@@ -986,7 +994,7 @@ index a1faf11..7c7dd02 100644
      }
  }
  
-@@ -3456,7 +3463,7 @@ pub(crate) fn set_item_energy(
+@@ -3456,7 +3460,7 @@ pub(crate) fn set_item_energy(
      let Ok(Some(stack)) = entity.item_slot(&*host, CHARGE_SLOT as u32) else {
          return SetItemOutcome::NotChargeable;
      };
@@ -995,7 +1003,7 @@ index a1faf11..7c7dd02 100644
      let Some(buffer) = item_buffer(&item) else {
          return SetItemOutcome::NotChargeable;
      };
-@@ -3477,11 +3484,9 @@ pub(crate) fn set_item_energy(
+@@ -3477,11 +3481,9 @@ pub(crate) fn set_item_energy(
      );
      let written = host
          .transaction(|host, tx| {
@@ -1010,7 +1018,7 @@ index a1faf11..7c7dd02 100644
          })
          .unwrap_or(false);
      if written {
-@@ -3493,12 +3498,12 @@ pub(crate) fn set_item_energy(
+@@ -3493,12 +3495,12 @@ pub(crate) fn set_item_energy(
  
  /// The fuel slot, as `AbstractGeneratorBlock.initBurn` reads it: the item's
  /// smelting burn time and the shrink (or the crafting remainder) that takes it.
@@ -1026,7 +1034,7 @@ index a1faf11..7c7dd02 100644
      /// The burn time the item in the fuel slot gives, 0 when there is none.
      fn peek(&self) -> u32 {
          let Some(Some(stack)) = self.entity.items.get(FUEL_SLOT) else {
-@@ -3714,7 +3719,7 @@ fn drain_items(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], tier:
+@@ -3714,7 +3716,7 @@ fn drain_items(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], tier:
              continue;
          }
          let moved = host
@@ -1035,7 +1043,7 @@ index a1faf11..7c7dd02 100644
              .unwrap_or(0);
          let moved = i32::try_from(moved.min(want)).unwrap_or(0);
          if moved == 0 {
-@@ -3797,7 +3802,7 @@ fn charge_container(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], t
+@@ -3797,7 +3799,7 @@ fn charge_container(host: &mut dyn ServerHost, level: LevelRef, pos: [i32; 3], t
              continue;
          };
          let moved = host
@@ -1542,10 +1550,10 @@ index 0000000..7ab0f9c
 +}
 diff --git a/powah/src/starling_sync2_attachments.rs b/src/starling_sync2_attachments.rs
 new file mode 100644
-index 0000000..15d8d61
+index 0000000..995cbdb
 --- /dev/null
 +++ b/src/starling_sync2_attachments.rs
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,140 @@
 +//! Horizon's `static X: AttachmentType<T> = AttachmentType { .. }` attachments, which Sunrise
 +//! types through the `AttachmentKey<T>` its registration returns (debt-3r-typed-attachments): the
 +//! static stays the mod's description of the attachment, `register_attachment` registers it from
@@ -1568,6 +1576,49 @@ index 0000000..15d8d61
 +/// The keys registered, by `namespace:name`.
 +static KEYS: Mutex<Vec<(String, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
 +
++/// The codec of each synced attachment, by its value type, for `sync_encode` and `sync_decode`: Sunrise's sync
++/// codec takes the initial-sync flag the statics' codecs don't, and a function pointer can't carry which static
++/// it serves.
++static SYNCED: Mutex<Vec<(std::any::TypeId, &'static str, Box<dyn Any + Send + Sync>)>> = Mutex::new(Vec::new());
++
++/// Keeps `codec` as the sync codec of `id`'s value type; another attachment syncing that type is refused.
++fn synced<T: Send + Sync + 'static>(id: &'static str, codec: mod_api::AttachmentCodec<T>) -> Result<(), String> {
++    let mut synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    let kind = std::any::TypeId::of::<T>();
++    if let Some((_, other, _)) = synced.iter().find(|(t, other, _)| *t == kind && *other != id) {
++        return Err(format!("{id}: {other} already syncs this value type"));
++    }
++    synced.retain(|(t, _, _)| *t != kind);
++    synced.push((kind, id, Box::new(codec)));
++    Ok(())
++}
++
++fn synced_codec<T: 'static>() -> Result<mod_api::AttachmentCodec<T>, mod_api::AttachmentError> {
++    let synced = SYNCED.lock().unwrap_or_else(|e| e.into_inner());
++    synced
++        .iter()
++        .find(|(t, _, _)| *t == std::any::TypeId::of::<T>())
++        .and_then(|(_, _, codec)| codec.downcast_ref::<mod_api::AttachmentCodec<T>>())
++        .copied()
++        .ok_or(mod_api::AttachmentError::TypeMismatch)
++}
++
++/// A synced value as its static's codec saves it, initial snapshot or update alike (as before).
++fn sync_encode<T: 'static>(
++    value: &T,
++    context: &mod_api::CodecContext,
++    _initial: bool,
++) -> Result<Option<mod_api::Compound>, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.encode)(value, context)
++}
++
++fn sync_decode<T: 'static>(
++    synced: &mod_api::Compound,
++    context: &mod_api::CodecContext,
++) -> Result<T, mod_api::AttachmentError> {
++    (synced_codec::<T>()?.decode)(synced, context)
++}
++
 +/// Registers `attachment` as its static describes it (the codec saves it, and syncs it when the
 +/// static says so; copied on death when it says so), keeping the key for its reads and writes.
 +pub(crate) fn register_attachment<T: Send + Sync + 'static>(
@@ -1579,7 +1630,8 @@ index 0000000..15d8d61
 +    if let Some(codec) = attachment.codec {
 +        descriptor = descriptor.serialize(codec);
 +        if attachment.sync {
-+            descriptor = descriptor.sync(codec);
++            synced(id, codec)?;
++            descriptor = descriptor.sync(mod_api::AttachmentSyncCodec::new(sync_encode::<T>, sync_decode::<T>));
 +        }
 +        if attachment.copy_on_death {
 +            descriptor = descriptor.copy_on_death();
