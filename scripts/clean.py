@@ -15,6 +15,15 @@ RESULT_DAYS = 14
 RESULTS_KEPT = 900
 LEGACY_KEPT = 600
 REQUEST_DAYS = 0.25
+# Deletions in one run (clean.yml runs hourly). The workflows' token has 1000 API calls an hour for the whole
+# repository, the players' Compiles (mod.yml) included: on 2026-12-05 a clean with 12 days to catch up spent them
+# all and a Compile failed. Whatever is left goes in the next run.
+DELETIONS = 200
+left = DELETIONS
+
+
+class Spent(Exception):
+    """This run's DELETIONS are done."""
 
 
 def gh_json(*args):
@@ -22,13 +31,8 @@ def gh_json(*args):
 
 
 def assets(tag):
-    release = gh_json(f"repos/{os.environ['GH_REPO']}/releases/tags/{tag}")
-    pages = subprocess.run(
-        ["gh", "api", "--paginate", "--slurp", f"repos/{os.environ['GH_REPO']}/releases/{release['id']}/assets?per_page=100"],
-        check=True,
-        capture_output=True,
-    ).stdout
-    return [a for page in json.loads(pages) for a in page]
+    """Release `tag`'s assets: the release carries all of them (up to 1000), one API call."""
+    return gh_json(f"repos/{os.environ['GH_REPO']}/releases/tags/{tag}")["assets"]
 
 
 def stale(listed, days, kept, now):
@@ -79,6 +83,10 @@ def release_tags():
 
 
 def delete(asset):
+    global left
+    if left <= 0:
+        raise Spent()
+    left -= 1
     subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{os.environ['GH_REPO']}/releases/assets/{asset['id']}"],
                    check=True)
 
@@ -108,12 +116,18 @@ def prune_mods(tag):
 
 def prune_release(tag, days, kept, now):
     gone = stale(assets(tag), days, kept, now)
-    for asset in gone:
-        delete(asset)
-    print(f"{tag}: {len(gone)} deleted", flush=True)
+    deleted = 0
+    try:
+        for asset in gone:
+            delete(asset)
+            deleted += 1
+    finally:
+        print(f"{tag}: {deleted} of {len(gone)} deleted", flush=True)
 
 
 def main():
+    global left
+    left = DELETIONS
     now = time.time()
     # Each release on its own: one GitHub fails on (a 502) leaves the others to be cleaned, and the job fails after.
     broken = []
@@ -127,14 +141,17 @@ def main():
             said = said.decode(errors="replace") if isinstance(said, bytes) else (said or "")
             print(f"{name}: {e} {said.strip()}", flush=True)
 
-    for tag in attempt("releases", release_tags) or []:
-        if tag.startswith("mods-"):
-            attempt(tag, lambda tag=tag: prune_mods(tag))
-    shards = [(f"results-{c}", RESULT_DAYS, RESULTS_KEPT) for c in "0123456789abcdef"]
-    # "results" is the release before the shards: a release holds 1000 assets at most, and one
-    # filled in the first evening, so builds go to results-<first hex digit of the job> now.
-    for tag, days, kept in [("requests", REQUEST_DAYS, 10**9), ("results", RESULT_DAYS, LEGACY_KEPT), *shards]:
-        attempt(tag, lambda tag=tag, days=days, kept=kept: prune_release(tag, days, kept, now))
+    try:
+        for tag in attempt("releases", release_tags) or []:
+            if tag.startswith("mods-"):
+                attempt(tag, lambda tag=tag: prune_mods(tag))
+        shards = [(f"results-{c}", RESULT_DAYS, RESULTS_KEPT) for c in "0123456789abcdef"]
+        # "results" is the release before the shards: a release holds 1000 assets at most, and one
+        # filled in the first evening, so builds go to results-<first hex digit of the job> now.
+        for tag, days, kept in [("requests", REQUEST_DAYS, 10**9), ("results", RESULT_DAYS, LEGACY_KEPT), *shards]:
+            attempt(tag, lambda tag=tag, days=days, kept=kept: prune_release(tag, days, kept, now))
+    except Spent:
+        print(f"{DELETIONS} deletions done: the rest in the next run", flush=True)
     if broken:
         sys.exit(f"Not cleaned: {', '.join(broken)}")
 

@@ -46,6 +46,7 @@ class Main(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {"GH_REPO": "owner/repo"})
         patch.start()
         self.addCleanup(patch.stop)
+        self.addCleanup(setattr, clean, "left", clean.DELETIONS)
 
     def test_the_tags_come_from_gh_release_list_without_the_assets(self):
         done = subprocess.CompletedProcess([], 0, stdout="mods-a\nrequests\n")
@@ -110,6 +111,29 @@ class Main(unittest.TestCase):
             clean.prune_mods("mods-" + "b" * 40)
         delete.assert_not_called()
         self.assertEqual(write.call_args.args[0], "b" * 40)
+
+    def test_deletions_stop_at_the_runs_budget(self):
+        clean.left = 2
+        with mock.patch.object(clean.subprocess, "run") as run:
+            clean.delete({"id": 1})
+            clean.delete({"id": 2})
+            with self.assertRaises(clean.Spent):
+                clean.delete({"id": 3})
+        self.assertEqual(run.call_count, 2)
+
+    def test_a_spent_budget_ends_the_run_without_failing_it(self):
+        with mock.patch.object(clean, "release_tags", return_value=["mods-a", "mods-b"]), \
+                mock.patch.object(clean, "prune_mods", side_effect=clean.Spent) as prune, \
+                mock.patch.object(clean, "prune_release") as release:
+            clean.main()
+        self.assertEqual(prune.call_count, 1)
+        release.assert_not_called()
+        self.assertEqual(clean.left, clean.DELETIONS)
+
+    def test_a_release_is_listed_with_one_call(self):
+        with mock.patch.object(clean, "gh_json", return_value={"id": 7, "assets": [{"name": "a.so"}]}) as get:
+            self.assertEqual(clean.assets("results-0"), [{"name": "a.so"}])
+        get.assert_called_once_with("repos/owner/repo/releases/tags/results-0")
 
     def test_a_small_release_whose_index_holds_is_left_alone(self):
         listed = [{"name": "index.json", "id": 1}, {"name": "a.arm64-v8a.so", "id": 2}]
