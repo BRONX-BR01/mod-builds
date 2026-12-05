@@ -1,7 +1,10 @@
 """clean.py's choice of what goes: python -m unittest discover -s scripts"""
 import calendar
+import os
+import subprocess
 import time
 import unittest
+from unittest import mock
 
 import clean
 
@@ -36,6 +39,65 @@ class Stale(unittest.TestCase):
     def test_beyond_the_newest_kept_go_oldest_first(self):
         listed = [asset(f"{i}.so", i / 10, self.now) for i in range(5)]
         self.assertEqual([a["name"] for a in clean.stale(listed, 14, 3, self.now)], ["3.so", "4.so"])
+
+
+class Main(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.dict(os.environ, {"GH_REPO": "owner/repo"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_tags_come_from_gh_release_list_without_the_assets(self):
+        done = subprocess.CompletedProcess([], 0, stdout="mods-a\nrequests\n")
+        with mock.patch.object(clean.subprocess, "run", return_value=done) as run:
+            self.assertEqual(clean.release_tags(), ["mods-a", "requests"])
+        self.assertEqual(run.call_args.args[0][:3], ["gh", "release", "list"])
+
+    def test_a_listing_that_fails_leaves_the_other_releases_and_fails_the_job(self):
+        def fails():
+            raise subprocess.CalledProcessError(1, ["gh", "release", "list"], stderr="HTTP 502")
+        pruned = []
+        with mock.patch.object(clean, "release_tags", side_effect=fails), \
+                mock.patch.object(clean, "prune_release", side_effect=lambda tag, *_: pruned.append(tag)):
+            with self.assertRaises(SystemExit) as stop:
+                clean.main()
+        self.assertEqual(pruned[:2], ["requests", "results"])
+        self.assertIn("results-f", pruned)
+        self.assertEqual(stop.exception.code, "Not cleaned: releases")
+
+    def test_each_store_release_is_pruned_on_its_own(self):
+        tried = []
+
+        def prune(tag):
+            tried.append(tag)
+            if tag == "mods-a":
+                raise subprocess.CalledProcessError(1, ["gh"], stderr=b"HTTP 502")
+        with mock.patch.object(clean, "release_tags", return_value=["mods-a", "requests", "mods-b"]), \
+                mock.patch.object(clean, "prune_mods", side_effect=prune), \
+                mock.patch.object(clean, "prune_release"):
+            with self.assertRaises(SystemExit) as stop:
+                clean.main()
+        self.assertEqual(tried, ["mods-a", "mods-b"])
+        self.assertEqual(stop.exception.code, "Not cleaned: mods-a")
+
+    def test_the_index_is_written_again_when_a_deletion_fails_halfway(self):
+        listed = [{"name": f"{i}.so", "id": i} for i in range(clean.MODS_PRUNE_AT)]
+        gone = listed[:3]
+        calls = []
+
+        def delete(asset):
+            calls.append(asset["id"])
+            if asset["id"] == 1:
+                raise subprocess.CalledProcessError(1, ["gh"])
+        with mock.patch.object(clean, "assets", return_value=listed), \
+                mock.patch.object(clean, "mods_prunable", return_value=gone), \
+                mock.patch.object(clean, "delete", side_effect=delete), \
+                mock.patch("store.fetch_json", return_value={}), \
+                mock.patch("store.write_index") as write:
+            with self.assertRaises(subprocess.CalledProcessError):
+                clean.prune_mods("mods-" + "a" * 40)
+        self.assertEqual(calls, [0, 1])
+        self.assertEqual(write.call_args.args[0], "a" * 40)
 
 
 if __name__ == "__main__":

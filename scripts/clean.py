@@ -70,42 +70,70 @@ def mods_prunable(listed, index):
     return [by_name[name] for name in gone if name in by_name]
 
 
-def prune_mods(now):
-    """Each mods-<build> release near the limit, pruned (mods_prunable), its index written again."""
+def release_tags():
+    """Every release's tag, from `gh release list` (GraphQL, the tags alone). The REST list of releases carries every
+    asset of each one, up to 1000 apiece, and from 2026-11-23 on it answered 502: nothing was pruned, and the 0.9.0
+    store filled up (2026-12-05)."""
+    return subprocess.run(["gh", "release", "list", "-R", os.environ["GH_REPO"], "-L", "1000", "--json", "tagName",
+                           "-q", ".[].tagName"], check=True, capture_output=True, text=True).stdout.split()
+
+
+def delete(asset):
+    subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{os.environ['GH_REPO']}/releases/assets/{asset['id']}"],
+                   check=True)
+
+
+def prune_mods(tag):
+    """mods-<build> release `tag`, pruned when near the limit (mods_prunable), its index written again."""
     sys.path.insert(0, str(pathlib.Path(__file__).parent))
     import store
-    repo = os.environ["GH_REPO"]
-    tags = subprocess.run(["gh", "api", "--paginate", f"repos/{repo}/releases?per_page=100", "-q",
-                           '.[] | select(.tag_name | startswith("mods-")) | .tag_name'],
-                          check=True, capture_output=True, text=True).stdout.split()
-    for tag in tags:
-        listed = assets(tag)
-        if len(listed) < MODS_PRUNE_AT:
-            continue
-        build = tag.removeprefix("mods-")
-        index = store.fetch_json(store.download_url(tag, store.INDEX)) or {}
-        gone = mods_prunable(listed, index)
+    listed = assets(tag)
+    if len(listed) < MODS_PRUNE_AT:
+        return
+    gone = mods_prunable(listed, store.fetch_json(store.download_url(tag, store.INDEX)) or {})
+    deleted = 0
+    try:
         for asset in gone:
-            subprocess.run(["gh", "api", "-X", "DELETE", f"repos/{repo}/releases/assets/{asset['id']}"], check=True)
-        print(f"{tag}: {len(listed)} assets, {len(gone)} deleted")
-        if gone:
-            store.write_index(build, store.run_gh, pathlib.Path("answer"))
+            delete(asset)
+            deleted += 1
+    finally:
+        print(f"{tag}: {len(listed)} assets, {deleted} deleted", flush=True)
+        # Even when a deletion failed: the index no longer lists a library that is gone.
+        if deleted:
+            store.write_index(tag.removeprefix("mods-"), store.run_gh, pathlib.Path("answer"))
+
+
+def prune_release(tag, days, kept, now):
+    gone = stale(assets(tag), days, kept, now)
+    for asset in gone:
+        delete(asset)
+    print(f"{tag}: {len(gone)} deleted", flush=True)
 
 
 def main():
     now = time.time()
-    prune_mods(now)
+    # Each release on its own: one GitHub fails on (a 502) leaves the others to be cleaned, and the job fails after.
+    broken = []
+
+    def attempt(name, do):
+        try:
+            return do()
+        except (subprocess.CalledProcessError, OSError, ValueError) as e:
+            broken.append(name)
+            said = getattr(e, "stderr", None)
+            said = said.decode(errors="replace") if isinstance(said, bytes) else (said or "")
+            print(f"{name}: {e} {said.strip()}", flush=True)
+
+    for tag in attempt("releases", release_tags) or []:
+        if tag.startswith("mods-"):
+            attempt(tag, lambda tag=tag: prune_mods(tag))
     shards = [(f"results-{c}", RESULT_DAYS, RESULTS_KEPT) for c in "0123456789abcdef"]
     # "results" is the release before the shards: a release holds 1000 assets at most, and one
     # filled in the first evening, so builds go to results-<first hex digit of the job> now.
     for tag, days, kept in [("requests", REQUEST_DAYS, 10**9), ("results", RESULT_DAYS, LEGACY_KEPT), *shards]:
-        gone = stale(assets(tag), days, kept, now)
-        for asset in gone:
-            subprocess.run(
-                ["gh", "api", "-X", "DELETE", f"repos/{os.environ['GH_REPO']}/releases/assets/{asset['id']}"],
-                check=True,
-            )
-        print(f"{tag}: {len(gone)} deleted")
+        attempt(tag, lambda tag=tag, days=days, kept=kept: prune_release(tag, days, kept, now))
+    if broken:
+        sys.exit(f"Not cleaned: {', '.join(broken)}")
 
 
 if __name__ == "__main__":
