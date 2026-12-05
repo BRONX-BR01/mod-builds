@@ -84,22 +84,25 @@ def delete(asset):
 
 
 def prune_mods(tag):
-    """mods-<build> release `tag`, pruned when near the limit (mods_prunable), its index written again."""
+    """mods-<build> release `tag`, pruned when near the limit (mods_prunable), its index written again; and written
+    again too when it lists a library that is gone (a clean stopped before the index, as the job's timeout did)."""
     sys.path.insert(0, str(pathlib.Path(__file__).parent))
     import store
     listed = assets(tag)
-    if len(listed) < MODS_PRUNE_AT:
-        return
-    gone = mods_prunable(listed, store.fetch_json(store.download_url(tag, store.INDEX)) or {})
+    names = {a["name"] for a in listed}
+    index = (store.fetch_json(store.download_url(tag, store.INDEX)) or {}) if store.INDEX in names else {}
+    missing = [row for row in index.get("mods", []) if isinstance(row, dict) and row.get("file") not in names]
+    gone = mods_prunable(listed, index) if len(listed) >= MODS_PRUNE_AT else []
     deleted = 0
     try:
         for asset in gone:
             delete(asset)
             deleted += 1
     finally:
-        print(f"{tag}: {len(listed)} assets, {deleted} deleted", flush=True)
+        if gone or missing:
+            print(f"{tag}: {len(listed)} assets, {deleted} deleted, {len(missing)} gone from the index", flush=True)
         # Even when a deletion failed: the index no longer lists a library that is gone.
-        if deleted:
+        if deleted or missing:
             store.write_index(tag.removeprefix("mods-"), store.run_gh, pathlib.Path("answer"))
 
 

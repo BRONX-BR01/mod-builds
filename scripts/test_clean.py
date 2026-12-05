@@ -99,6 +99,27 @@ class Main(unittest.TestCase):
         self.assertEqual(calls, [0, 1])
         self.assertEqual(write.call_args.args[0], "a" * 40)
 
+    def test_a_small_release_whose_index_lists_a_library_gone_gets_its_index_again(self):
+        listed = [{"name": "index.json", "id": 1}, {"name": "a.arm64-v8a.so", "id": 2}]
+        stale = {"mods": [{"job": "a.arm64-v8a", "file": "a.arm64-v8a.so"},
+                          {"job": "b.arm64-v8a", "file": "b.arm64-v8a.so"}]}
+        with mock.patch.object(clean, "assets", return_value=listed), \
+                mock.patch.object(clean, "delete") as delete, \
+                mock.patch("store.fetch_json", return_value=stale), \
+                mock.patch("store.write_index") as write:
+            clean.prune_mods("mods-" + "b" * 40)
+        delete.assert_not_called()
+        self.assertEqual(write.call_args.args[0], "b" * 40)
+
+    def test_a_small_release_whose_index_holds_is_left_alone(self):
+        listed = [{"name": "index.json", "id": 1}, {"name": "a.arm64-v8a.so", "id": 2}]
+        held = {"mods": [{"job": "a.arm64-v8a", "file": "a.arm64-v8a.so"}]}
+        with mock.patch.object(clean, "assets", return_value=listed), \
+                mock.patch("store.fetch_json", return_value=held), \
+                mock.patch("store.write_index") as write:
+            clean.prune_mods("mods-" + "c" * 40)
+        write.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

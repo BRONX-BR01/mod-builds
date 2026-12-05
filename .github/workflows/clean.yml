@@ -6,10 +6,16 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+# One cleaner at a time: two would delete the same assets.
+concurrency:
+  group: clean
+  cancel-in-progress: false
 jobs:
   clean:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Each deletion is one API call: a store release pruned near the limit takes hundreds (2026-12-05, after 12 days
+    # without a clean, 15 minutes cleaned two releases).
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
