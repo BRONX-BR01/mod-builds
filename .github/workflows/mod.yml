@@ -61,6 +61,8 @@ jobs:
             ~/android
             ~/store/source
             ~/store/cargo
+      - name: The build's tool fixes
+        run: bash scripts/hotfix.sh
       - name: The mod
         run: bash scripts/unseal.sh
       - name: Build
