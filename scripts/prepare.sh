@@ -18,13 +18,13 @@ echo "COMMIT=$COMMIT" >> "$GITHUB_ENV"
 mkdir -p tools
 for name in mod_build_sandbox.sh mod_build_server.py mod_build_once.py; do
   curl -fsS --retry 5 -o "tools/$name" \
-    "https://raw.githubusercontent.com/starling-client/starling/${TOOLS:-starling}/packaging/android/$name"
+    "https://raw.githubusercontent.com/BRONX-BR01/starling/$COMMIT/packaging/android/$name"
 done
 
 root=$HOME/modbuild
 mkdir -p "$root/jobs" "$root/base"
 git init -q "$root/source"
-git -C "$root/source" fetch -q --depth 1 https://github.com/starling-client/starling "$COMMIT"
+git -C "$root/source" fetch -q --depth 1 https://github.com/BRONX-BR01/starling "$COMMIT"
 git -C "$root/source" checkout -q --detach FETCH_HEAD
 
 # What the build reads when it starts, in the sandbox's home.

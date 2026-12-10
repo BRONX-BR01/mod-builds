@@ -22,7 +22,7 @@ NDK=28.2.13676358
 
 rm -rf "$root"
 git init -q "$root/source"
-git -C "$root/source" fetch -q --depth 1 https://github.com/starling-client/starling "$BUILD"
+git -C "$root/source" fetch -q --depth 1 https://github.com/BRONX-BR01/starling "$BUILD"
 git -C "$root/source" checkout -q --detach FETCH_HEAD
 
 # The NDK, the build tools and the platform build_apk.py pins, where the sandbox finds them. store-base.yml installs
