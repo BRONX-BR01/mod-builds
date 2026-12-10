@@ -50,7 +50,7 @@ const RESULTS = "results";
 const STORE = "store";
 
 // What the game sends at most (its LARGEST_REQUEST).
-export const MAX_BODY = 32 << 20;
+export const MAX_BODY = 100 << 20;
 // Builds a day from one address, and from everyone through one Cloudflare location. 32 from one address
 // stopped a player testing four builds of nine mods in a day (2026-11-28); PER_DAY guards GitHub.
 export const PER_ADDRESS = 100;
