@@ -31,3 +31,6 @@ git -C "$root/source" checkout -q --detach FETCH_HEAD
 cat > "$HOME/.profile" <<'EOF'
 export ANDROID_HOME=$HOME/android
 EOF
+
+# 0.9.2: native_build.sh exige uma linha que o lib.rs nao tem mais
+sed -i '/^grep -qxF "\$lib_attr"/,/no longer has/d' "$root/source/packaging/android/native_build.sh"
