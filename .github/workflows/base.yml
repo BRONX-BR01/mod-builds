@@ -42,6 +42,7 @@ jobs:
           mkdir -p "$job/out" "$job/mods"
           cp -r "$HOME/modbuild/source/native-mods/wrench/mixins/wrench" "$job/mods/wrench"
           cp "$job/mods/wrench/sunrise-mixin.toml" "$job/mods/wrench/horizon-mixin.toml"
+          python3 scripts/drop_use.py "$job/mods/wrench/horizon-mixin.toml"
           started=$(date +%s)
           bash tools/mod_build_sandbox.sh "$HOME/modbuild" "$COMMIT" "$job"
           echo "Cold build: $(( $(date +%s) - started )) s"
