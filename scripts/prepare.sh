@@ -34,3 +34,6 @@ EOF
 
 # 0.9.2: native_build.sh exige uma linha que o lib.rs nao tem mais
 sed -i '/^grep -qxF "\$lib_attr"/,/no longer has/d' "$root/source/packaging/android/native_build.sh"
+
+# 0.9.2: o ROOTS do native_mod_adapt.py cita o crate sunrise-client-core, que nao existe neste commit
+sed -i '/^    "sunrise_client_core": /d' "$root/source/packaging/android/native_mod_adapt.py"
