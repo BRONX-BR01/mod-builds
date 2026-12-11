@@ -37,3 +37,14 @@ sed -i '/^grep -qxF "\$lib_attr"/,/no longer has/d' "$root/source/packaging/andr
 
 # 0.9.2: o ROOTS do native_mod_adapt.py cita o crate sunrise-client-core, que nao existe neste commit
 sed -i '/^    "sunrise_client_core": /d' "$root/source/packaging/android/native_mod_adapt.py"
+
+# 0.9.2: o telemetry.rs inclui benchmark_retention.rs que o native_mixins_source.py move para cut_layout/
+python3 - "$root/source/packaging/android/native_build.sh" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+anchor = 'python3 "$source/packaging/android/native_mixins_source.py" "$work/source"\n'
+add = r'''sed -i 's|#\[path = "benchmark_retention.rs"\]|#[path = "cut_layout/benchmark_retention.rs"]|' "$work/source/crates/sunrise-client/src/telemetry.rs"''' + "\n"
+assert anchor in s, "anchor not found"
+open(p, "w").write(s.replace(anchor, anchor + add))
+PY
