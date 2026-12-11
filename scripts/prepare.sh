@@ -117,3 +117,13 @@ add = 'python3 "$source/packaging/android/extra_moves.py" "$work/source"\n'
 assert anchor in s, "anchor not found"
 open(p, "w").write(s.replace(anchor, anchor + add))
 PY2
+
+# 0.9.2: o jogo vive em sunrise-client/src/cut_layout/; o native_mod_adapt.py nao procura la
+python3 - "$root/source/packaging/android/native_mod_adapt.py" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = '"crates/sunrise-client-input/src/")'
+assert s.count(old) == 1, "FOLDERS anchor not found"
+open(p, "w").write(s.replace(old, '"crates/sunrise-client-input/src/", "crates/sunrise-client/src/cut_layout/")'))
+PY
