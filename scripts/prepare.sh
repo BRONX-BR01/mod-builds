@@ -48,3 +48,72 @@ add = r'''sed -i 's|#\[path = "benchmark_retention.rs"\]|#[path = "cut_layout/be
 assert anchor in s, "anchor not found"
 open(p, "w").write(s.replace(anchor, anchor + add))
 PY
+
+# 0.9.2: #[path = "../.."] fora do sunrise-client (biome_facts, mob_conversion): mesma regra do native_mixins_source.py
+cat > "$root/source/packaging/android/extra_moves.py" <<'PY'
+import pathlib
+import re
+import sys
+
+ATTR = re.compile(r'^(\s*)#\[path\s*=\s*"([^"]*\.\.[^"]*)"\]\s*$')
+MOD = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;")
+CHILD = re.compile(r"^\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*;", re.M)
+
+source = pathlib.Path(sys.argv[1]).resolve()
+moves = {}
+edits = []
+for crate in sorted((source / "crates").iterdir()):
+    src = crate / "src"
+    if crate.name == "sunrise-client" or not src.is_dir():
+        continue
+    for file in sorted(src.rglob("*.rs")):
+        lines = file.read_text(encoding="utf-8").split("\n")
+        for i, line in enumerate(lines):
+            m = ATTR.match(line)
+            if not m:
+                continue
+            j = i + 1
+            attrs = [line]
+            while j < len(lines) and lines[j].strip().startswith(("#[", "//")):
+                attrs.append(lines[j])
+                j += 1
+            k = i - 1
+            while k >= 0 and lines[k].strip().startswith(("#[", "///")):
+                attrs.append(lines[k])
+                k -= 1
+            if j >= len(lines) or not MOD.match(lines[j]) or any("cfg(test)" in a for a in attrs):
+                continue
+            target = (file.parent / m.group(2)).resolve()
+            if not target.is_file() or src not in target.parents:
+                continue
+            if target in moves:
+                sys.exit(f"extra_moves: {target.relative_to(source)} is named twice")
+            if CHILD.search(target.read_text(encoding="utf-8")):
+                sys.exit(f"extra_moves: {target.relative_to(source)} names modules of its own")
+            new = file.parent / target.name
+            if new.exists():
+                sys.exit(f"extra_moves: {new.relative_to(source)} is taken")
+            moves[target] = new
+            edits.append((file, i, f'{m.group(1)}#[path = "{target.name}"]'))
+for target, new in moves.items():
+    target.rename(new)
+by_file = {}
+for file, i, text in edits:
+    by_file.setdefault(file, []).append((i, text))
+for file, changes in by_file.items():
+    lines = file.read_text(encoding="utf-8").split("\n")
+    for i, text in changes:
+        lines[i] = text
+    file.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+for target, new in moves.items():
+    print(f"extra_moves: {target.relative_to(source)} -> {new.relative_to(source)}")
+PY
+python3 - "$root/source/packaging/android/native_build.sh" <<'PY2'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+anchor = 'python3 "$source/packaging/android/native_mixins_source.py" "$work/source"\n'
+add = 'python3 "$source/packaging/android/extra_moves.py" "$work/source"\n'
+assert anchor in s, "anchor not found"
+open(p, "w").write(s.replace(anchor, anchor + add))
+PY2
